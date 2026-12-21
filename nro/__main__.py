@@ -25,7 +25,8 @@ def _args(argv=None):
 
 class _SessionLog(logging.FileHandler):
     """One log file per run; the last KEEP runs are kept (.log = this run, .log.1 the one before...).
-    A run's log stops at MAX bytes, so a long session can't fill the disk."""
+    A log that reaches MAX bytes drops its older half and goes on, so a long session can't fill
+    the disk and the newest lines are always there. The run's first line (the version) stays."""
     KEEP, MAX = 3, 1_000_000
 
     def __init__(self, path):
@@ -45,19 +46,26 @@ class _SessionLog(logging.FileHandler):
             except OSError:
                 pass
         super().__init__(path, mode="w", encoding="utf8")
-        self._full = False
 
     def emit(self, record):
-        if self._full:
-            return
         super().emit(record)
         try:
             if self.stream and self.stream.tell() > self.MAX:
-                self._full = True
-                self.stream.write("... log full for this run; later lines are not kept\n")
-                self.flush()
+                self._drop_oldest()
         except (OSError, ValueError):
             pass
+
+    def _drop_oldest(self):
+        self.flush()
+        with open(self.baseFilename, "rb") as f:
+            first = f.readline()
+            f.seek(-self.MAX // 2, 2)
+            f.readline()  # the rest of a cut line
+            newest = f.read()
+        self.stream.seek(0)
+        self.stream.truncate()
+        self.stream.write((first + b"... older lines dropped ...\n" + newest).decode("utf8", "replace").replace("\r\n", "\n"))
+        self.flush()
 
 
 def _logging(debug):

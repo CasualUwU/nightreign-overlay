@@ -68,7 +68,8 @@ class BossBars:
         cw, ch = content[2] - content[0], content[3] - content[1]
         s = ch / 1080
         m = red_mask(img)
-        run, gap = max(12, round(24 * s)), max(3, round(6 * s))
+        # red from the bar's start on: short, so a nearly empty bar still counts
+        run, gap = max(6, round(12 * s)), max(3, round(6 * s))
         x0, tol = content[0] + round(self.LEFT * cw) - band_box[0], max(4, round(0.004 * cw))
         lo, hi = max(gap + 1, x0 - tol), min(m.shape[1] - run, x0 + tol + 1)
         tops = [content[1] + (self.TOP0 - k * self.STEP) * ch - band_box[1] for k in range(self.SLOTS)]
@@ -77,19 +78,35 @@ class BossBars:
         c = np.concatenate([np.zeros((m.shape[0], 1), np.int32), np.cumsum(m, axis=1, dtype=np.int32)], axis=1)
         xs = np.arange(lo, hi)
         inside = (c[:, xs + run] - c[:, xs]) >= 0.9 * run  # red from here on
-        before = (c[:, xs] - c[:, xs - gap]) <= 0.3 * gap  # and not red just before
-        ok = inside & before
-        starts = [(y, int(xs[np.argmax(ok[y])])) for y in np.where(ok.any(axis=1))[0]]
-        out, cur = [], []
-        for y, x in starts + [(-99, -99)]:
-            if cur and y == cur[-1][0] + 1 and abs(x - cur[-1][1]) <= 2:
-                cur.append((y, x))
+        ok = inside & ((c[:, xs] - c[:, xs - gap]) <= 0.3 * gap)  # and not red just before
+        cap = img[:, :, :3].min(axis=2) >= 140  # the fill's own left end: a bright, near-white edge
+        capped = inside & (cap[:, xs - 1] | cap[:, xs - 2])
+        # Each slot is judged on its own rows (the bar is drawn at a fixed place and height):
+        # red scenery right above or below a bar (a fire demon, a red-lit screen) can't join it.
+        out, hb = [], self.HEIGHT * ch
+        for k, top in enumerate(tops):
+            y1, y2 = max(0, round(top + 0.15 * hb)), min(m.shape[0], round(top + 0.85 * hb))
+            if y2 <= y1:
                 continue
-            if cur and 6 * s <= len(cur) <= 15 * s:
-                k = min(range(len(tops)), key=lambda k: abs(cur[0][0] - tops[k]))
-                if abs(cur[0][0] - tops[k]) <= max(4, 6 * s):  # top/bottom from the slot: red nearby can't move it
-                    out.append((k, int(np.median([p[1] for p in cur])), round(tops[k]), round(tops[k] + self.HEIGHT * ch)))
-            cur = [(y, x)]
+            d = max(2, round(3 * s))
+            above = range(max(0, round(top) - 2 * d), max(0, round(top) - d))
+            below = range(min(m.shape[0], round(top + hb) + d), min(m.shape[0], round(top + hb) + 2 * d))
+            # a white edge exactly as tall as the slot is the bar's own: red scenery can't hide it
+            edge = capped[y1:y2].sum(axis=0) * ~(capped[above].any(axis=0) | capped[below].any(axis=0))
+            if edge.max() >= 0.8 * (y2 - y1):
+                out.append((k, int(xs[np.argmax(edge)]), round(top), round(top + hb)))
+                continue
+            # without it (washed out by the scene), the bar must stand out from the red around it
+            rows = [int(xs[np.argmax(ok[y])]) for y in range(y1, y2) if ok[y].any()]
+            if len(rows) < 0.6 * (y2 - y1):
+                continue
+            x = int(np.median(rows))
+            if sum(abs(r - x) <= 2 for r in rows) < 0.6 * (y2 - y1):
+                continue  # a bar's start is one straight edge
+            # and the bar is a thin band: red going on both above and below it is a red area
+            if any(ok[y].any() for y in above) and any(ok[y].any() for y in below):
+                continue
+            out.append((k, x, round(top), round(top + hb)))
         # bars fill the slots from the lowest one up, but when the bosses below die the game
         # leaves the others where they were: a bar above an empty slot is "loose", kept only
         # if it was on screen already or its boss's name is read (red scenery can fake one)
