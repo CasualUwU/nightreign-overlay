@@ -1,0 +1,9 @@
+# Runtime
+PySide6-Essentials>=6.7
+rapidocr>=3.4
+onnxruntime>=1.18
+numpy>=1.26
+Pillow>=10.0
+pywin32>=306
+cryptography>=42
+zstandard>=0.22

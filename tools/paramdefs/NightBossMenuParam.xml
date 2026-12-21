@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PARAMDEF XmlVersion="1">
+  <ParamType>NIGHT_BOSS_MENU_PARAM_ST</ParamType>
+  <DataVersion>4</DataVersion>
+  <BigEndian>False</BigEndian>
+  <Unicode>True</Unicode>
+  <FormatVersion>0</FormatVersion>
+  <Fields>
+    
+    <Field Def="u8 disableParam_NT:1" />
+    <Field Def="dummy8 disableParamReserve1:7" />
+    <Field Def="dummy8 disableParamReserve2[3]" />
+    <Field Def="s32 expeditionNameId"/>
+    <Field Def="s32 bossIconId"/>
+    <Field Def="s32 unlockEventFlag"/>
+    <Field Def="s32 defeatEventFlag"/>
+    <Field Def="s32 unknown_5"/>
+    <Field Def="s32 bossNameId"/>
+    <Field Def="s32 defeatedBossIconId"/>
+    <Field Def="s32 sortId" FirstVersion="10100000"/>
+    <Field Def="s32 descriptionId" FirstVersion="10100000"/>
+    <Field Def="s32 expeditionBackgroundId" FirstVersion="10100000"/>
+    <Field Def="s32 effectiveAffinity1" FirstVersion="10100000"/>
+    <Field Def="s16 effectiveAffinity2" FirstVersion="10100000"/>
+	<Field Def="s16 depth1ChanceWeight" FirstVersion="10100000"/>
+    <Field Def="s16 depth2ChanceWeight" FirstVersion="10100000"/>
+	<Field Def="s16 depth3ChanceWeight" FirstVersion="10100000"/>
+    <Field Def="s16 depth4ChanceWeight" FirstVersion="10100000"/>
+    <Field Def="s16 depth5ChanceWeight" FirstVersion="10100000"/>
+    <Field Def="s32 largeBossIconId" FirstVersion="10100000"/>
+    <Field Def="s32 forceTargetEventFlagId" FirstVersion="10200000"/>
+  </Fields>
+</PARAMDEF>

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PARAMDEF XmlVersion="1">
+  <ParamType>ACROSS_DAY_CORRECT_PARAM_ST</ParamType>
+  <DataVersion>1</DataVersion>
+  <BigEndian>False</BigEndian>
+  <Unicode>True</Unicode>
+  <FormatVersion>0</FormatVersion>
+  <Fields>
+    
+    <Field Def="u8 correctType"/>
+    <Field Def="u8 dayNo"/>
+    <Field Def="u8 unknown_0c"/>
+    <Field Def="u8 unknown_0d"/>
+    
+    <Field Def="f32 maxHpRate"/>
+    <Field Def="f32 maxMpRate"/>
+    <Field Def="f32 maxStaminaRate"/>
+    <Field Def="f32 physicsAttackRate"/>
+    <Field Def="f32 slashAttackRate"/>
+    <Field Def="f32 blowAttackRate"/>
+    <Field Def="f32 thrustAttackRate"/>
+    <Field Def="f32 neutralAttackRate"/>
+    <Field Def="f32 magicAttackRate"/>
+    <Field Def="f32 fireAttackRate"/>
+    <Field Def="f32 thunderAttackRate"/>
+    <Field Def="f32 darkAttackRate"/>
+    
+    <Field Def="dummy8 padding_1[20]"/>
+    
+    <Field Def="f32 staminaAttackRate"/>
+    <Field Def="f32 soulRate"/>
+    <Field Def="f32 poisonResistRate"/>
+    <Field Def="f32 diseaseResistRate"/>
+    <Field Def="f32 bloodResistRate"/>
+    <Field Def="f32 curseResistRate"/>
+    <Field Def="f32 freezeResistRate"/>
+    <Field Def="f32 bloodDamageRate"/>
+    <Field Def="f32 superArmorDamageRate"/>
+    <Field Def="f32 freezeDamageRate"/>
+    <Field Def="f32 sleepResistRate"/>
+    <Field Def="f32 madnessResistRate"/>
+    <Field Def="f32 sleepDamageRate"/>
+    <Field Def="f32 madnessDamageRate"/>
+  </Fields>
+</PARAMDEF>

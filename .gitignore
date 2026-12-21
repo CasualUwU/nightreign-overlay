@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv*/
+build/
+dist/
+release/
+packaging/version_info.txt
+# build-time caches (wiki pages and text read from the game: not redistributable)
+cache/
+*.log
+release-*/
