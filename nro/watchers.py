@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import capture, settings
+from . import capture, settings, stormsigns
 
 log = logging.getLogger(__name__)
 
@@ -132,15 +132,18 @@ class WeaponReader:
             self._held = None
             return None, None, []
         skills = []
-        if self.sc.s["show"].get("skill", True):
+        if self.sc.s["show"].get("skill", True) and not weapon.get("levels"):  # (items have no skill line)
             bx = self.boxes_of(place, menu_boxes)
             box = capture.frac_box(content, bx["skill"])
             if box[2] - box[0] >= 6 and box[3] - box[1] >= 6:
                 lines, _ = self._read_box((place, "skill"), box, lang, icon=True)
+                at = {}  # (fmg, id) -> height of the line it was read on
                 for line in lines:
                     for h in self.sc.skills.find_all(line["text"]):
-                        if h not in skills:
+                        # a seal or staff can hold the same spell twice: one line each
+                        if h not in at or h[0] == "MagicName" and abs(line["y"] - at[h]) > line["h"]:
                             skills.append(h)
+                            at[h] = line["y"]
                 # the skill line was grabbed a moment after the name: if the name has changed since
                 # (the cursor moved on), this skill line belongs to the next weapon
                 wbox = capture.frac_box(content, bx["weapon"])
@@ -310,6 +313,53 @@ class NightlordWatcher:
             self._take("select", self.sc.nightlord.from_corner(roi, h), "selection icon")
         except Exception:
             log.exception("nightlord check failed")
+
+
+class StormWatcher:
+    """Feeds the circle timer (nro.timer) with what the screen shows: the DAY banner, and the
+    message when a circle starts to close. Pixels only, until a message's frame is on screen."""
+    PERIOD = 0.5
+
+    def __init__(self, scanner, clock):
+        self.sc, self.clock = scanner, clock
+        self.banner, self.message = stormsigns.BannerFinder(), stormsigns.MessageFinder(scanner.gd)
+        self._last = 0.0
+        self._day = 0  # the last look's banner: it counts once a second look agrees
+        self._thread = None
+
+    def _box(self, content, b):
+        """A 1080p box as a 1080p-sized picture, whatever the game's resolution."""
+        import cv2
+        img = capture.grab(self.sc._screens.box(content, b))
+        size = (b[2] - b[0], b[3] - b[1])
+        return img if img.shape[1::-1] == size else cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+
+    def check(self, content, lang):
+        now = time.time()
+        if now - self._last < self.PERIOD:
+            return
+        self._last = now
+        day, score = self.banner.find(self._box(content, self.banner.BOX))
+        if day and day == self._day:
+            self.clock.banner(day, now)
+        elif not day and score >= 0.3:
+            log.info("day banner near miss: %.2f", score)
+        self._day = day
+        if day or not any(self.clock.expects(now)) or (self._thread and self._thread.is_alive()):
+            return
+        img = self._box(content, self.message.BOX)
+        rows = self.message.shape(img)
+        if rows:
+            self._thread = threading.Thread(target=self._read, args=(img, rows, lang, now), daemon=True, name="storm")
+            self._thread.start()
+
+    def _read(self, img, rows, lang, now):
+        try:
+            which = self.message.which(img, rows, self.sc.bg_engine(), lang)
+            if which and self.clock.expects(now)[which - 1]:
+                self.clock.message(which == 2, now)
+        except Exception:
+            log.exception("storm message check failed")
 
 
 class ViewSwitch:

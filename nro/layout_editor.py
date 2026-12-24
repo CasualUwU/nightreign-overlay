@@ -16,7 +16,7 @@ HANDLE = 9.0
 class MockScene(QGraphicsScene):
     """The in-game equipment menu at 1920x1080, drawn from positions measured in the game."""
 
-    MODES = ("menu", "map", "fight")
+    MODES = ("menu", "map", "fight", "timer")
     # a boss health bar (1080p): the line under it is placed from the bar's bottom-right end
     BAR = QRectF(461, 858, 999, 7)  # the real bar at 1080p: thin, centred, no frame
 

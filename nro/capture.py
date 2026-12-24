@@ -125,9 +125,9 @@ def grab(box):
     return a
 
 
-def exclude_from_capture(hwnd):
-    """Keep our own windows out of screenshots (Windows 10 2004+)."""
+def show_in_captures(hwnd, on):
+    """Whether screenshots, screen sharing and our own grabs see this window (Windows 10 2004+)."""
     try:
-        ctypes.windll.user32.SetWindowDisplayAffinity(int(hwnd), 0x11)
+        ctypes.windll.user32.SetWindowDisplayAffinity(int(hwnd), 0 if on else 0x11)
     except Exception:
         pass

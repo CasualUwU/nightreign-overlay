@@ -5,7 +5,7 @@ import json
 import re
 import unicodedata
 
-from . import i18n, paths
+from . import gamefiles, i18n, paths
 
 _UNSPACED = r"぀-ヿ㐀-鿿豈-﫿฀-๿"
 _UNSPACED_GAP = re.compile(rf"(?<=[{_UNSPACED}]) | (?=[{_UNSPACED}])")
@@ -74,6 +74,8 @@ class GameData:
             if name not in self.SKIP:
                 self.by_text_id[tid] = dict(w, text_id=tid, name=name)
         self.weapons = list(self.by_text_id.values())
+        self.items = {i: dict(v, text_id=i, name=n) for i, v in st.get("items", {}).items()
+                      if (n := self.text("en").get("GoodsName", {}).get(i))}
 
     def available_languages(self):
         return ["en"] + sorted(p.stem for p in paths.text_dir().glob("*.json")
@@ -106,6 +108,9 @@ class GameData:
     def weapon_name(self, w, lang):
         return self._name("WeaponName", w["text_id"], lang) or w["name"]
 
+    def item_name(self, item, lang):
+        return self._name("GoodsName", item["text_id"], lang) or item["name"]
+
     def skill_name(self, skill_id, lang):
         return self._name("ArtsName", skill_id, lang)
 
@@ -117,6 +122,10 @@ class GameData:
 
     def nightlord_name(self, i, lang):
         return self._name("NightlordName", i, lang)
+
+    def storm_text(self, i, lang):
+        """The game's message when the first (0) / second (1) circle starts to close."""
+        return self._name("StormText", gamefiles.STORM_IDS[i], lang)
 
     def npc_stats(self, name_id):
         """Negation / resistances for a boss health bar name: a Nightlord's own rows, else
@@ -207,7 +216,7 @@ def _bucket(keys):
 
 
 class WeaponMatcher:
-    """Decides whether one OCR'd line names a weapon (and which), in any game language."""
+    """Decides whether one OCR'd line names a weapon or an item (and which), in any game language."""
 
     def __init__(self, gd, min_score=0.85):
         self.gd, self.min_score = gd, min_score
@@ -218,6 +227,10 @@ class WeaponMatcher:
                 w = gd.by_text_id.get(tid)
                 if w is not None:
                     keys.setdefault(key(t), w)
+        for l in langs:  # after all the weapons: a name that is both stays the weapon
+            for i, t in gd.text(l).get("GoodsName", {}).items():
+                if i in gd.items:
+                    keys.setdefault(key(t), gd.items[i])
         keys.pop("", None)
         self.keys = keys
         self.buckets = _bucket(keys)

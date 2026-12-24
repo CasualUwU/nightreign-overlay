@@ -27,9 +27,10 @@ EXE_NAME = "nightreign.exe"
 ARCHIVES = ["data0", "data1", "data2", "data3", "dlc01"]
 MSGBNDS = ["item", "item_dlc01", "menu_dlc01"]
 NIGHTLORD_IDS = range(131050, 131070)  # CL_MenuText: expedition + Nightlord names
+STORM_IDS = (423100, 423120)  # CL_MenuText: the messages when the first / second circle starts to close
 FMGS = ("WeaponName", "ArtsName", "NpcName", "GoodsName", "ProtectorName",
         "AccessoryName", "MagicName", "AntiqueName")
-FORMAT = 10  # bump when the extracted file layout changes (6: Guard Boost, 7: status upgrade shift, 8: Mighty Shot, 9-10: move types)
+FORMAT = 13  # bump when the extracted file layout changes (6: Guard Boost, 7: status upgrade shift, 8: Mighty Shot, 9-10: move types, 11-13: items and effects)
 
 
 # ------------------------------------------------------------------ finding the game
@@ -330,6 +331,8 @@ class Extractor:
                     elif base.startswith("CL_MenuText"):
                         texts.setdefault("NightlordName", {}).update(
                             (k, v) for k, v in _fmg_entries(fdata).items() if int(k) in NIGHTLORD_IDS)
+                        texts.setdefault("StormText", {}).update(
+                            (k, v) for k, v in _fmg_entries(fdata).items() if int(k) in STORM_IDS)
             if texts:
                 (self.out / f"{code}.json").write_text(json.dumps(texts, ensure_ascii=False), encoding="utf8")
             done += 1

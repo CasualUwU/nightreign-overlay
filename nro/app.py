@@ -6,9 +6,10 @@ import logging
 import sys
 import time
 import winreg
+from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, QTimer, Signal
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import APP_ID, APP_NAME, card, gamefiles, i18n, paths, settings
@@ -16,6 +17,8 @@ from .data import GameData
 from .i18n import tr
 from .overlay_window import BoxesWindow, CardWindow, Hotkeys
 from .scanner import Scanner
+from .updates import Updater, restart
+from .update_popup import UpdatePopup
 from .watchers import View
 
 log = logging.getLogger(__name__)
@@ -23,6 +26,7 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 class _Bridge(QObject):
     """Scanner thread -> GUI thread (queued signals)."""
+    started = Signal()
     game = Signal(object, bool)
     view = Signal(object)
     status = Signal(str)
@@ -47,9 +51,19 @@ class NameReader(QThread):
             self.done.emit(False, str(e))
 
 
-def make_icon():
+def make_icon(dot=False):
     ico = paths.RES / "icon.ico"
-    return QIcon(str(ico)) if ico.exists() else QIcon()
+    icon = QIcon(str(ico)) if ico.exists() else QIcon()
+    if dot:  # an update is available
+        pm = icon.pixmap(64, 64)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor("#16130f"), 4))
+        p.setBrush(QColor("#8fd46b"))
+        p.drawEllipse(36, 36, 25, 25)
+        p.end()
+        icon = QIcon(pm)
+    return icon
 
 
 class Controller(QObject):
@@ -58,6 +72,7 @@ class Controller(QObject):
     names_progress = Signal(int, str)
     names_done = Signal(bool, str)
     boxes_found = Signal()
+    _save_later = Signal()  # save the settings, from any thread
 
     def __init__(self, args):
         super().__init__()
@@ -80,26 +95,34 @@ class Controller(QObject):
         self.card_win = CardWindow()
         self.boss_win = CardWindow()
         self.bar_wins = [CardWindow() for _ in range(4)]
-        for w, t in [(self.card_win, "weapon"), (self.boss_win, "nightlord")] + [(w, "boss line") for w in self.bar_wins]:
+        self.timer_win = CardWindow()
+        for w, t in [(self.card_win, "weapon"), (self.boss_win, "nightlord"), (self.timer_win, "circle timer")] + [(w, "boss line") for w in self.bar_wins]:
             w.setWindowTitle(f"{APP_NAME} - {t}")  # not shown anywhere; tells the cards apart in tests
         self.boxes_win = BoxesWindow()
         self.hotkeys = Hotkeys()
         self.hotkeys.triggered.connect(self._on_hotkey)
 
         b = self.bridge = _Bridge()
+        b.started.connect(self._on_game_start)
         b.game.connect(self._on_game)
         b.view.connect(self._on_view)
         b.status.connect(self._on_status)
         b.warning.connect(self._on_warning)
         b.boxes.connect(self._on_boxes_found)
         self.scanner = Scanner(self.s, self.gd, self.ocr_language, {
-            "on_game": b.game.emit, "on_view": b.view.emit,
+            "on_start": b.started.emit, "on_game": b.game.emit, "on_view": b.view.emit,
             "on_status": b.status.emit, "on_warning": b.warning.emit, "on_boxes_found": b.boxes.emit,
         }, title_override=args.window, always=args.always)
 
         self._save_timer = QTimer(self, singleShot=True, interval=400, timeout=self._save)
         self._tick = QTimer(self, interval=1000, timeout=self.render)
+        self.updates = Updater(self.s, self._save_later.emit, self)
+        self.update_popup = UpdatePopup(self.updates)
+        self._offer_update = False  # the game has just started: offer an update once the check is back
+        self._save_later.connect(self._save_timer.start)
         self._build_tray()
+        self.updates.changed.connect(self._show_update)
+        self.updates.ready.connect(self.restart_updated)
         self.apply(save=False)
 
     # ------------------------------------------------------------ languages / game
@@ -132,6 +155,7 @@ class Controller(QObject):
     # ------------------------------------------------------------ startup
     def start(self):
         self.scanner.start()
+        self.updates.start()
         self._tick.start()  # 50 ms with the game open, 1 s without (_on_game)
         if self.game_dir and not gamefiles.names_are_current(self.game_dir):
             self.read_names()
@@ -172,6 +196,8 @@ class Controller(QObject):
         self.act_settings = QAction(m, triggered=lambda: self.open_settings())
         self.act_enabled = QAction(m, checkable=True, toggled=self._set_enabled)
         self.act_quit = QAction(m, triggered=self.quit)
+        self.act_update = QAction(m, triggered=lambda: self.open_settings("about"), visible=False)
+        m.addAction(self.act_update)
         m.addAction(self.act_settings)
         m.addAction(self.act_enabled)
         m.addSeparator()
@@ -189,6 +215,22 @@ class Controller(QObject):
         self.act_enabled.blockSignals(True)
         self.act_enabled.setChecked(self.s.get("overlay_enabled", True))
         self.act_enabled.blockSignals(False)
+        self._show_update()
+
+    def _show_update(self):
+        """A dot on the tray icon and a line in its menu; the pop-up only when the game has just started."""
+        rel = self.updates.available
+        self.act_update.setVisible(bool(rel))
+        if rel:
+            self.act_update.setText(tr("Update to {version}...").format(version=rel.version))
+        self.tray.setIcon(make_icon(dot=bool(rel)))
+        self._offer()
+
+    def _offer(self):
+        if self._offer_update and self.content and self.updates.state != "checking":
+            self._offer_update = False
+            if self.updates.available:
+                self.update_popup.offer(self.content)
 
     def _set_enabled(self, on):
         self.s["overlay_enabled"] = bool(on)
@@ -272,12 +314,18 @@ class Controller(QObject):
         log.warning(text)
         self.tray.showMessage(APP_NAME, tr(text), QSystemTrayIcon.Warning, 10000)
 
+    def _on_game_start(self):
+        if self.s.get("check_updates", True):
+            self._offer_update = True
+            self.updates.game_started()
+
     def _on_game(self, content, fg):
         changed = content != self.content
         refocus = fg != self.foreground
         if refocus and content is not None:
             log.info("game %s", "active again" if fg else "not the active window")
         self.content, self.foreground = content, fg
+        self._offer()
         if changed:
             self._update_boxes()
             self.drawn = {}  # the game moved: every card goes to its new place
@@ -322,6 +370,8 @@ class Controller(QObject):
         v = self.view
         kind = v.kind if self._overlay_allowed() and time.time() - self.view_at < 2.0 else None
         show = self.s["show"]
+        if kind == "weapon" and not show.get("weapon", True):
+            kind = None
         if kind == "nightlord" and not show.get("nightlord", True):
             kind = None
         if kind == "bars" and not show.get("boss_bars", True):
@@ -329,6 +379,9 @@ class Controller(QObject):
         self._draw_weapon(v if kind == "weapon" else None)
         self._draw_boss(v if kind == "nightlord" else None)
         self._draw_bars(v.bars if kind == "bars" else [])
+        # the timer goes along with every other card
+        on = show.get("timer", True) and self._overlay_allowed()
+        self._draw_timer(self.scanner.clock.phase(time.time()) if on else None)
 
     def _put(self, win, key, draw):
         """Show `win` with what draw() makes, unless it already shows `key`; key None hides it."""
@@ -366,17 +419,23 @@ class Controller(QObject):
         def draw():
             model = card.build_model(w, self.gd, self.display_language(), self.s["show"], spells=spells,
                                      skill_id=skill_id)
-            self._show(self.card_win, model, self.s["card"])  # the shop uses the same spot
+            self._show(self.card_win, model, self.s["card"], menu=v.place)  # the shop uses the same spot
             log.info("card shown: %s", model.key)
         self._put(self.card_win, key, draw)
 
-    def _show(self, win, model, place, anchor="tl"):
+    def _show(self, win, model, place, anchor="tl", kind="weapon", menu=None):
         x, y, x2, y2 = self.content
         h = y2 - y
         cx = x + round(place["x"] * (x2 - x))
         cy = y + round(place["y"] * h)
         win.show_card(model, self.s["style"], self.s["show"], h / 1080 * place.get("scale", 1.0), cx, cy,
-                      self.content, anchor)
+                      self.content, anchor, self.scanner.reads(self.content, kind, menu))
+
+    def _draw_timer(self, phase):
+        t, lang = self.s["timer"], self.display_language()
+        key = (phase, self.content, lang, json.dumps(t, sort_keys=True)) if phase else None
+        self._put(self.timer_win, key, lambda: self._show(
+            self.timer_win, card.build_timer_model(phase, lang), {**t, "x": t["right"], "y": t["bottom"]}, "br", "timer"))
 
     def _draw_bars(self, bars):
         """One line under (or above) each boss health bar whose boss has stats."""
@@ -397,7 +456,7 @@ class Controller(QObject):
             def draw(win=win, st=st, b=b, x=x, y=y, anchor=anchor):
                 model = card.build_bar_model(st, lang, (b["id"] // 1000) % 10000)
                 win.show_card(model, self.s["style"], self.s["show"], k * bl.get("scale", 0.85), x, y,
-                              self.content, anchor)
+                              self.content, anchor, self.scanner.reads(self.content, "bars"))
             self._put(win, (b["id"], x, y, anchor, self.content, lang), draw)
 
     def _draw_boss(self, v):
@@ -413,7 +472,7 @@ class Controller(QObject):
         def draw():
             model = card.build_boss_model(b, self.gd, self.display_language())
             spot = bc["map"]  # one spot: on the map and on character selection alike
-            self._show(self.boss_win, model, {"x": spot["cx"], "y": spot["y"], "scale": bc.get("scale", 1.0)}, "tc")
+            self._show(self.boss_win, model, {"x": spot["cx"], "y": spot["y"], "scale": bc.get("scale", 1.0)}, "tc", "nightlord")
             log.info("nightlord card shown: %s (%s)", model.key, v.where)
         self._put(self.boss_win, key, draw)
 
@@ -476,6 +535,13 @@ class Controller(QObject):
             except OSError:
                 subprocess.Popen(cmd, creationflags=flags)
         QApplication.exit(0)  # no _save(): the settings are gone
+
+    def restart_updated(self):
+        """The new exe is in place: start it and close this one."""
+        args = ["--background"] + (["--profile", self.args.profile] if self.args.profile else [])
+        args += ["--window", self.args.window] if self.args.window else []
+        restart(Path(sys.executable), args)
+        self.quit()
 
     def quit(self):
         log.info("quitting")

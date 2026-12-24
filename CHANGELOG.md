@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.0.2
+
+- **Item card**: pots, throwables, stones, bells, greases, aromatics, food, boluses and crystal tears show
+  their damage, damage type, FP cost and effect at the Scholar's levels 1, 2 and 3.
+- **Buffs and heals** (incantations, sorceries, skills) show how much they do and for how long.
+- **Circle timer**: a countdown (bottom right) to each circle closing on days 1 and 2, from the DAY
+  banner, the game's rain messages and the in-game clock in your save file (read only). It corrects
+  itself if one is missed.
+- The overlay now shows in screenshots and when sharing the whole screen, unless a card covers text
+  the app has to read.
+- Each of the four cards can be switched off; the layout editor previews the biggest equipment card.
+- **Updates**: when the game starts and a new version is out, a small window offers it: one click
+  downloads it, replaces the app where it is and restarts it. Also in Settings > About, where the
+  check can be turned off.
+- Seals and staves show their guard values.
+- Fixed: Sword of Night and Flame's skill shows its light (blade + magic beam) and heavy (blade + flame)
+  attacks apart, each with its own FP cost.
+- Fixed: a seal or staff holding the same spell twice kept showing the previous spells.
+- Fixed: some spells showed their status build-up twice.
+
 ## 1.0.1
 
 - Fixed: the boss line went away when the boss was low on health; it now stays down to about 1% health.

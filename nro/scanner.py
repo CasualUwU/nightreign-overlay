@@ -5,14 +5,15 @@ import time
 
 import win32gui
 
-from . import bossbar, capture, data, nightlord, ocr, screens, settings
-from .watchers import BarWatcher, NightlordWatcher, View, ViewSwitch, WeaponReader
+from . import bossbar, capture, data, nightlord, ocr, savefile, screens, settings, timer
+from .watchers import BarWatcher, NightlordWatcher, StormWatcher, View, ViewSwitch, WeaponReader
 
 log = logging.getLogger(__name__)
 
 
 class Scanner(threading.Thread):
     """Calls back (from this thread) with:
+        on_start()                       the game was started (or was already open)
         on_game(content_rect or None, foreground: bool)
         on_view(View)                     each scan: the one thing to show (see nro.watchers)
         on_status(text)                   short human-readable state
@@ -22,7 +23,7 @@ class Scanner(threading.Thread):
     OPEN_HOLD = 0.5  # a menu counts as open this long after its check last passed
     BAR_QUIET = 0.6  # no badge or selection check while a bar was on screen this recently
 
-    def __init__(self, settings_, gd, get_ocr_lang, callbacks, title_override=None, always=False):
+    def __init__(self, settings_, gd, get_ocr_lang, callbacks, title_override=None, always=False, save_folder=None):
         super().__init__(daemon=True, name="scanner")
         self.s, self.gd, self.get_lang, self.cb = settings_, gd, get_ocr_lang, callbacks
         self.title_override, self.always = title_override, always
@@ -35,13 +36,16 @@ class Scanner(threading.Thread):
         self.weapons = self.skills = self.nightlord = self.bars = None
         self._match_key = None
         self._hwnd = None
-        self._last_find = 0.0
+        self._last_find = self._seen_game = 0.0
         self._dark_since = None
         self._open_at = {"menu": 0.0, "status": 0.0, "shop": 0.0, "reward": 0.0}
         self._screens = screens.ScreenCheck()
         self.reader = WeaponReader(self)
         self.bar_watch = BarWatcher(self)
         self.nl_watch = NightlordWatcher(self)
+        self.clock = timer.StormClock()  # the circle timer
+        self.storm = StormWatcher(self, self.clock)
+        self.save = savefile.SaveWatcher(lambda c: self.clock.save(c, time.time()), save_folder or savefile.FOLDER)
         self.switch = ViewSwitch()
         self._view_key = None
         self.aspect = "16:9"  # shape of the game window, for its own read areas
@@ -123,8 +127,14 @@ class Scanner(threading.Thread):
                 hwnd = self._window()
                 if not hwnd:  # no game: look for it again in a moment, nothing else runs
                     self.cb["on_status"]("Waiting for the game")
+                    if time.time() - self._seen_game > 5:  # closed, not just a moment without its window
+                        self.clock.reset()
+                        self.save.reset()
                     self._idle(0.5)
                     continue
+                if time.time() - self._seen_game > 5:
+                    self.cb["on_start"]()
+                self._seen_game = time.time()
                 fg = self.always or win32gui.GetForegroundWindow() == hwnd
                 client = capture.client_rect(hwnd)
                 content = capture.content_rect(client)
@@ -133,6 +143,9 @@ class Scanner(threading.Thread):
                     self._idle(0.5)
                     continue
                 self.cb["on_game"](content, fg)
+                timed = self.s["show"].get("timer", True)
+                if timed and self.s.get("timer", {}).get("read_save", True):
+                    self.save.poll()  # also while tabbed out
                 if not fg and self.s.get("only_when_game_active", True):
                     time.sleep(0.25)
                     continue
@@ -142,7 +155,12 @@ class Scanner(threading.Thread):
                 if self.find_event.is_set():
                     self.find_event.clear()
                     self._find_boxes(content, lang, self.aspect)
-                self._publish(self.scan(content, lang))
+                view = self.scan(content, lang)
+                self._publish(view)
+                if view.where == "select":
+                    self.clock.stop("character selection")
+                elif timed and view.kind in (None, "bars"):
+                    self.storm.check(content, lang)
                 self._count(t0)
                 if time.time() - period_last > 60:
                     self._log_stats()
@@ -169,7 +187,7 @@ class Scanner(threading.Thread):
         if "menu" not in open_now and time.time() - self.bar_watch.seen_at <= self.BAR_QUIET:
             open_now = set()  # a shop or reward popup never shows with a boss bar: a false alarm
         weapon_view = None
-        if open_now:
+        if open_now and show.get("weapon", True):
             w, place, skills = self.reader.read(content, open_now, lang, settings.boxes_for(self.s, self.aspect))
             if w is not None:
                 weapon_view = View("weapon", weapon=w, place=place, skills=skills)
@@ -223,6 +241,25 @@ class Scanner(threading.Thread):
         self.cb["on_game"](None, False)
         self._publish(View())
         self.stop_event.wait(secs)
+
+    def reads(self, content, kind, place=None):
+        """[(screen box, share a card may cover)] that matter while a card of this kind shows (see
+        CardWindow.show_card). place: which menu or popup a weapon card is for. Measured on
+        screenshots: the menu check doesn't mind a tenth being covered; popups and text must stay clear."""
+        at = lambda b: self._screens.box(content, b)
+        part, none = 0.1, 0.0
+        if kind == "weapon":
+            boxes = self.reader.boxes_of(place, settings.boxes_for(self.s, self.aspect))
+            check = {"menu": ["MENU"], "status": ["MENU", "STATUS"]}.get(place, ["POPUP"])
+            return ([(at(getattr(self._screens, c)), part if c == "MENU" else none) for c in check] +
+                    [(capture.frac_box(content, b), none) for b in boxes.values()])
+        out = []
+        if kind in ("nightlord", "timer") and self.nightlord:
+            out += [self.nightlord.badge_box(content), self.nightlord.corner_box(content)]
+        if kind in ("bars", "timer") and self.bars:
+            out += [self.bar_watch.strip(content), *self.bars.name_boxes(content),
+                    at(self.storm.banner.BOX), at(self.storm.message.BOX)]
+        return [(at(self._screens.MENU), part), (at(self._screens.POPUP), none)] + [(b, none) for b in out]
 
     def _open_screens(self, content):
         """({"menu", "status", "shop", "reward"} open now, picture black?) from the menus' frame lines."""

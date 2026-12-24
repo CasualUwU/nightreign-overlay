@@ -85,7 +85,7 @@ def _skill_items(w, sk, L):
     """A skill's hit: damage split, strongest hit as a multiple of the weapon's attack, status."""
     items = []
     if sk["mv"] or sum(sk["flat"]):
-        items = _attack_items(w, sk["mv"], sk["flat"], L)
+        items = _attack_items(w, sk.get("corr") or [sk["mv"]] * 5, sk["flat"], L)
         if sk["mv"]:
             items.append((None, f"×{sk['mv'] / 100:.2f}", "muted"))
     return items + _status_items(sk.get("status") or {}, L)
@@ -97,7 +97,59 @@ def _buff_items(buff, L, w=None):
     if w is not None and any(buff["flat"]):
         items += _el_items(_split([w["attack"][i] + buff["flat"][i] for i in range(5)]), L)
     items += [(i18n.ELEMENTS[i], f"+{v}", i18n.ELEMENTS[i]) for i, v in enumerate(buff["flat"]) if v]
-    return items + _status_items(buff["status"], L, "+")
+    items += _status_items(buff["status"], L, "+")
+    if items and buff.get("dur"):
+        items.append(_secs(buff["dur"]))
+    return items
+
+
+def _secs(s):
+    return (None, f"{s:g}s", "muted")
+
+
+def _signed(v):
+    return f"{v:+g}%"
+
+
+def _five(v):
+    """Percentages per element: one number when they are all the same."""
+    if len(set(v)) == 1:
+        return [(None, _signed(v[0]), "text")]
+    return [(i18n.ELEMENTS[i], _signed(x), i18n.ELEMENTS[i]) for i, x in enumerate(v) if x]
+
+
+def _pool_items(name, v):
+    points, share, per_second = v
+    text = " " + "".join([f"+{share:g}%" if share else "", f"+{points:g}" if points else ""])
+    return [(None, name + text + ("/s" if per_second else ""), "text")]
+
+
+_EFFECT_ORDER = ("hp", "fp", "atk", "charged", "neg", "shield", "foe_atk", "foe_neg")
+
+
+def _effect_items(effect, L):
+    """What a buff, heal or item does, short: "Attack +15%  Negation +10%  80s"."""
+    names = {"atk": L["attack"], "charged": L["charged"], "neg": L["negation"], "shield": L["shield"],
+             "foe_atk": f"{L['foe']} {L['attack']}", "foe_neg": L["foe_neg"]}
+    effect = [list(e) for e in effect or ()]
+    built = [e for e in effect if e[0].startswith("buildup:")]
+    if len(built) == len(STATUSES) and len({(e[1], e[2]) for e in built}) == 1:
+        effect = [e for e in effect if e not in built] + [["buildup", *built[0][1:]]]
+    effect.sort(key=lambda e: (_EFFECT_ORDER.index(e[0]) if e[0] in _EFFECT_ORDER else 9, -e[2]))
+    items = []
+    for i, (key, v, dur) in enumerate(effect):
+        if key in names:
+            items += [(None, names[key], "muted")] + _five([-x for x in v] if key == "foe_neg" else v)
+        elif key in ("hp", "fp"):
+            items += _pool_items(key.upper(), v)
+        elif key.startswith("buildup:"):
+            items += [(None, L["buildup"], "muted"), (key[8:], _signed(v), "status")]
+        else:
+            name = {"stats": "stats_all", "resist": "resists"}.get(key, key)
+            items += [(None, L[name], "muted"), (None, f"{v:+g}" if key in ("stats", "resist", "st_rec") else _signed(v), "text")]
+        if dur and (i + 1 == len(effect) or effect[i + 1][2] != dur):
+            items.append(_secs(dur))  # once for the ones that last as long
+    return items
 
 
 def _fp(x):
@@ -105,14 +157,53 @@ def _fp(x):
 
 
 def _attack_items(w, mv, flat, L):
-    """Split of a skill/spell hit: the weapon part (its own split x motion value) plus flat damage."""
-    vals = [w["attack"][i] * mv / 100 + flat[i] for i in range(5)]
+    """Split of a skill's hit: each of the weapon's damage types x its motion value, plus flat damage."""
+    vals = [w["attack"][i] * mv[i] / 100 + flat[i] for i in range(5)]
     return _el_items(_split(vals), L)
+
+
+def _hit_items(flat, ptype, L, plus=""):
+    """An item's damage as the game's base numbers, with the physical type."""
+    items = [(i18n.ELEMENTS[i], f"{plus}{v}", i18n.ELEMENTS[i]) for i, v in enumerate(flat) if v]
+    if flat[0] and ptype:
+        items.insert(1, (None, L["phys"][ptype], "text"))
+    return items
+
+
+def _level_items(lv, L):
+    items = _hit_items(lv["flat"], lv["ptype"], L) if sum(lv["flat"]) > 5 else []
+    if lv.get("extra"):
+        items += _hit_items(lv["extra"], None, L, "+")
+    items += _status_items(lv["status"], L)
+    if lv.get("buff"):
+        items += _buff_items(lv["buff"], L)
+    items += _effect_items(lv["effect"], L)
+    return items or ([_secs(lv["dur"])] if lv.get("dur") else [])
+
+
+def build_item_model(item, gd, lang, show):
+    """Item card: what it does as found, then at the Scholar's levels 2 and 3."""
+    L = i18n.labels(lang)
+    m = CardModel(lang=lang, key=f"item {item['name']}")
+    if show.get("title", False):
+        m.rows.append(("title", gd.item_name(item, lang)))
+    levels = [_level_items(lv, L) for lv in item["levels"]]
+    if not show.get("item_levels", True):
+        levels = levels[:1]
+    fp = _fp(item)
+    if len(levels) == 1 or all(x == levels[0] for x in levels):
+        m.rows.append(("line", "", (levels[0] or [(None, L["buff"], "muted")]) + fp))
+    else:
+        for i, items in enumerate(levels):
+            m.rows.append(("line", f"{L['level']}{i + 1}", (items or [(None, "\u2013", "muted")]) + (fp if i == 0 else [])))
+    return m
 
 
 def build_model(weapon, gd, lang, show, spells=None, skill_id=None):
     """Weapon card in display language `lang`. `skill_id` overrides the weapon's own
     skill (weapons with a random skill); `spells` are spell ids read on screen."""
+    if weapon.get("levels"):
+        return build_item_model(weapon, gd, lang, show)
     L = i18n.labels(lang)
     m = CardModel(lang=lang, key=f"{weapon['name']} skill={skill_id} spells={spells}")
     if show.get("title", False):
@@ -166,6 +257,7 @@ def build_model(weapon, gd, lang, show, spells=None, skill_id=None):
                 items = _el_items(_split(sp["flat"]), L) + _status_items(sp.get("status") or {}, L)
                 if sp.get("buff"):  # buffs the weapon in the other hand: show only what it adds
                     items += _buff_items(sp["buff"], L)
+                items += _effect_items(sp.get("effect"), L)
                 items = (items or [(None, L["buff"], "muted")]) + _fp(sp)
                 m.rows.append(("line", label, items))
         else:
@@ -173,15 +265,24 @@ def build_model(weapon, gd, lang, show, spells=None, skill_id=None):
             sk = gd.skills.get(str(sid)) if sid else None
             if sk:
                 label = gd.skill_name(sid, lang) if show.get("skill_names", False) else L["skill"]
-                items = _skill_items(w, sk, L)
+                if sk.get("moves"):  # by attack button: the blade, plus a hit of its own element
+                    items = []
+                    for k, hit in sk["moves"].items():
+                        items += [(None, L[k], "muted"), ("physical", "+", "muted")]
+                        items += _attack_items(w, hit.get("corr") or [hit["mv"]] * 5, hit["flat"], L) + _fp(hit)
+                    m.rows.append(("line", label, items))
+                    sk = {}
+                items = _skill_items(w, sk, L) if sk else []
                 if sk.get("buff") and not items:
                     items, buffed = _buff_items(sk["buff"], L, w), None
                 else:
                     buffed = sk.get("buff")
-                m.rows.append(("line", label, (items or [(None, L["buff"], "muted")]) + _fp(sk)))
+                items = items + _effect_items(sk.get("effect"), L)
+                if sk:
+                    m.rows.append(("line", label, (items or [(None, L["buff"], "muted")]) + _fp(sk)))
                 if buffed:
                     m.rows.append(("line", L["buffed"], _buff_items(buffed, L, w)))
-    if show.get("guard", True) and (w["type"] not in (stats.STAFF, stats.SEAL) or show.get("guard_all", False)):
+    if show.get("guard", True) and any(w["guard"]):
         items = [(i18n.ELEMENTS[i], str(v), i18n.ELEMENTS[i]) for i, v in enumerate(w["guard"])]
         items += [(None, L["boost"], "muted"), (None, str(w["guard_boost"]), "text")]
         m.rows.append(("line", L["guard"], items))
@@ -245,14 +346,37 @@ def build_bar_model(st, lang, key=""):
     return CardModel(kind="bar", lang=lang, key=f"bar {key}", rows=[("line", "", stats_items(st["neg"], st["res"], L))])
 
 
-def sample_model(gd, lang, show, which=0):
-    """A real weapon for previews (localised from the game's names)."""
-    picks = ["Blade of Calling", "Alabaster Lord's Sword", "Glintstone Staff", "Moonveil"]
-    want = picks[which % len(picks)]
+def build_timer_model(phase, lang):
+    """The circle timer (nro.timer.Phase): the time left until a circle closes in, or, in the
+    warning colour, until it has closed."""
+    closing = phase.key.endswith("closing")
+    text = f"{phase.left // 60}:{phase.left % 60:02d}"  # part of the key: the window only redraws for a new key
+    return CardModel(kind="timer", lang=lang, key=f"timer {phase.key} {text}", rows=[("line", "", [
+        (None, i18n.labels(lang)["circle_closing" if closing else "circle"], "muted"),
+        (None, text, "weak" if closing else "text")])])
+
+
+# the biggest cards there are (measured over every weapon, item, skill and spell): (name, its two spells)
+_BIGGEST = (("Glintstone Staff", ("Scholar's Shield", "Ranni's Dark Moon")), ("Sword of St. Trina", ()),
+            ("Finger Seal", ("Immutable Shield", "Protection of the Erdtree")),
+            ("Mohgwyn's Sacred Spear", ()), ("Crimsonwhorl Bubbletear", ()))
+
+
+def sample_model(gd, lang, show, style):
+    """The biggest card the game can give with these settings: what the layout editor shows, so a
+    place that fits it fits them all."""
     if not gd.weapons:
         return CardModel(rows=[("sub", i18n.labels(lang)["no_stats"])])
-    w = next((x for x in gd.weapons if x["name"] == want), gd.weapons[0])
-    return build_model(w, gd, lang, show)
+    ids = {gd.spell_name(i, "en"): int(i) for i in gd.spells}
+    pool = {x["name"]: x for x in (*gd.items.values(), *reversed(gd.weapons))}
+    models = [build_model(pool[n], gd, lang, show, spells=[ids[x] for x in sp if x in ids] or None)
+              for n, sp in _BIGGEST if n in pool] or [build_model(gd.weapons[0], gd, lang, show)]
+    size = CardRenderer(style, show, 1.0).size
+
+    def area(m):
+        z = size(m)
+        return z.width() * z.height()
+    return max(models, key=area)
 
 
 def sample_boss(gd, lang):
@@ -360,7 +484,7 @@ class CardRenderer:
         sizes = [self._row_size(r, lw) for r in m.rows] or [(0, 0)]
         w = max(s[0] for s in sizes) + 2 * self.pad
         h = sum(s[1] for s in sizes) + self.gap * (len(sizes) - 1) + 2 * self.pad
-        return QSizeF(max(w, 120 * self.scale), h)
+        return QSizeF(w if m.kind == "timer" else max(w, 120 * self.scale), h)
 
     # --- painting
     def _colour(self, key):

@@ -96,7 +96,7 @@ DEFAULTS = {
     "only_when_game_active": True,
     "boxes": copy.deepcopy(DEFAULT_BOXES),      # 16:9 (also used inside the 16:9 picture of other shapes)
     "boxes_by_aspect": {},                      # "21:9" -> boxes, only where the player adjusted them
-    "card": {"x": 677 / 1920, "y": 63 / 1080, "scale": 1.0, "hide_delay": 0.25},
+    "card": {"x": 677 / 1920, "y": 32 / 1080, "scale": 1.0, "hide_delay": 0.25},
     # Nightlord card: top-centre point on character selection and on the in-run map
     "boss_card": {"scale": 1.0, "select": {"cx": 0.5, "y": 12 / 1080}, "map": {"cx": 1378 / 1920, "y": 24 / 1080}},
     # line under a boss health bar: its top-right corner relative to the bar's bottom-right end,
@@ -104,16 +104,20 @@ DEFAULTS = {
     "bar_line": {"place": "below", "scale": 0.85},  # under / above the boss bar, right-aligned
     # damage: damage types as the game's own icons (read from the player's install) with text;
     # plain text only when the icons couldn't be read
-    "show": {"title": False, "scaling": True, "bar": True, "split_text": True, "status": True, "types": True,
-             "crit": True, "scaling_mode": "letter", "skill": True, "skill_names": False, "guard": True, "damage": "both",
-             "nightlord": True, "boss_bars": True},
+    "show": {"weapon": True, "title": False, "scaling": True, "bar": True, "split_text": True, "status": True, "types": True,
+             "crit": True, "scaling_mode": "letter", "skill": True, "skill_names": False, "guard": True, "item_levels": True, "damage": "both",
+             "nightlord": True, "boss_bars": True, "timer": True},
+    # circle timer: its bottom-right point; read_save: also use the in-game clock in the save file (read only)
+    "timer": {"right": 1890 / 1920, "bottom": 1050 / 1080, "scale": 1.6, "read_save": True},
     "theme": "Nightreign",
     "style": copy.deepcopy(THEMES["Nightreign"]),
     "first_run_done": False,
+    "check_updates": True,  # at game start and once a day, from GitHub; nothing is downloaded without a click
+    "update_checked": 0,
 }
 
 CARD_PRESETS = {  # name -> (x, y) of the card's top-left
-    "Above the item panel (default)": (677 / 1920, 63 / 1080),
+    "Above the item panel (default)": (677 / 1920, 32 / 1080),
     "Right of the item panel": (1200 / 1920, 262 / 1080),
     "Right edge, middle": (1560 / 1920, 380 / 1080),
     "Left edge, below HUD": (40 / 1920, 300 / 1080),
@@ -149,6 +153,11 @@ def load():
         data["version"] = 2
     data.pop("select_name_spot", None)  # character selection is read from its icon now
     (data.get("show") or {}).pop("damage", None)  # no longer a setting: always icons and text
+    card = data.get("card") or {}
+    if abs(card.get("y", 0) - 63 / 1080) < 1e-4 and abs(card.get("x", 0) - 677 / 1920) < 1e-4:
+        card["y"] = DEFAULTS["card"]["y"]  # still at the old default: now clear of the item names below it
+    if "cx" in (data.get("timer") or {}):  # a test version's place
+        data["timer"] = {"read_save": data["timer"].get("read_save", True)}
     return _merge(DEFAULTS, data)
 
 
@@ -168,6 +177,7 @@ def reset_layout(s):
     s["boxes_by_aspect"] = {}
     for k in ("card", "boss_card", "bar_line"):
         s[k] = copy.deepcopy(DEFAULTS[k])
+    s["timer"].update({k: DEFAULTS["timer"][k] for k in ("right", "bottom", "scale")})
 
 
 def apply_theme(s, name):

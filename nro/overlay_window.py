@@ -52,7 +52,7 @@ class _ClickThrough(QWidget):
             ex |= (win32con.WS_EX_TRANSPARENT | win32con.WS_EX_LAYERED | win32con.WS_EX_TOOLWINDOW |
                    win32con.WS_EX_NOACTIVATE)
             win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, ex)
-            capture.exclude_from_capture(hwnd)  # never read our own card as game text
+            capture.show_in_captures(hwnd, False)  # never read our own card as game text (see show_card)
             self._native_done = True
         win32gui.SetWindowPos(hwnd, win32con.HWND_TOPMOST, int(x), int(y),
                               max(1, round(w_log * dpr)), max(1, round(h_log * dpr)), _SWP)
@@ -62,10 +62,14 @@ class CardWindow(_ClickThrough):
     def __init__(self):
         super().__init__()
         self.model = self.renderer = None
+        self.in_captures = False
 
-    def show_card(self, model, style, show, scale_phys, x, y, bounds, anchor="tl"):
+    def show_card(self, model, style, show, scale_phys, x, y, bounds, anchor="tl", reads=()):
         """Draw `model` at physical (x, y), kept inside `bounds`. anchor: which point of the
-        card (x, y) is: "tl" top-left, "tc" top-centre, "tr" top-right, "br" bottom-right."""
+        card (x, y) is: "tl" top-left, "tc" top-centre, "tr" top-right, "br" bottom-right.
+        reads: [(screen box, share of it that may be covered)] the scanner reads while this card
+        shows. A card clear of them is left in screenshots and screen sharing; one that covers more
+        is kept out, or the scanner would read the card instead of the game."""
         dpr = monitor_scale(x, y)
         sig = (model.key, model.lang, repr(sorted(style.items())) if isinstance(style, dict) else None,
                repr(show), scale_phys, x, y, bounds, anchor)
@@ -86,6 +90,12 @@ class CardWindow(_ClickThrough):
         x = max(bx, min(x, bx2 - w * dpr))
         y = max(by, min(y, by2 - h * dpr))
         self._place(x, y, w, h, dpr)
+        x2, y2 = x + w * dpr, y + h * dpr
+        clear = all(max(0, min(x2, b[2]) - max(x, b[0])) * max(0, min(y2, b[3]) - max(y, b[1])) <=
+                    share * (b[2] - b[0]) * (b[3] - b[1]) for b, share in reads)
+        if clear != self.in_captures:
+            self.in_captures = clear
+            capture.show_in_captures(int(self.winId()), clear)
         self.repaint()  # draw the new card at once, not one frame after the resize
 
     def paintEvent(self, _):

@@ -15,6 +15,7 @@ from . import APP_NAME, REPO_URL, __version__, card, extra_models, gamefiles, i1
 from .app import make_icon
 from .i18n import tr
 from .layout_editor import CardItem, LayoutView, MockScene
+from .timer import Phase
 
 GOLD = "#c9a24a"
 QSS = f"""
@@ -267,6 +268,8 @@ class SettingsWindow(QWidget):
         ctrl.names_progress.connect(self._names_progress)
         ctrl.names_done.connect(self._names_done)
         ctrl.boxes_found.connect(self._layout_from_settings)
+        ctrl.updates.changed.connect(self._refresh_update)
+        ctrl.updates.progress.connect(self._update_progress)
 
     # ---- construction (rebuilt when the language changes)
     def build(self):
@@ -293,6 +296,14 @@ class SettingsWindow(QWidget):
         for key, text in zip(self.PAGES, [tr("General"), tr("Layout and look"), tr("Game data"), tr("About")]):
             QListWidgetItem(text, self.nav)
         sl.addWidget(self.nav, 1)
+        self.update_btn = QPushButton()  # only there when a newer version is out
+        self.update_btn.setObjectName("primary")
+        self.update_btn.clicked.connect(lambda: self.go("about"))
+        ub = QWidget()
+        ul = QVBoxLayout(ub)
+        ul.setContentsMargins(12, 0, 12, 10)
+        ul.addWidget(self.update_btn)
+        sl.addWidget(ub)
         pill = QFrame()
         pill.setObjectName("statuspill")
         pl = QHBoxLayout(pill)
@@ -314,6 +325,7 @@ class SettingsWindow(QWidget):
         sl.addWidget(wrap)
         lay.addWidget(side)
 
+        self._toggles = {}
         self.stack = QStackedWidget()
         for build in (self._general, self._look, self._game, self._about):
             self.stack.addWidget(build())
@@ -321,6 +333,7 @@ class SettingsWindow(QWidget):
         self.nav.currentRowChanged.connect(self._page_changed)
         self.nav.setCurrentRow(self._index)
         self._status(self.ctrl.status)
+        self._refresh_update()
 
     def go(self, page):
         page, _, screen = page.partition(":")  # "look:map" also picks the editor's screen
@@ -384,14 +397,18 @@ class SettingsWindow(QWidget):
         en.toggled.connect(lambda v: (s.update(overlay_enabled=v), self.changed()))
         self.enabled_cb = en
         f.addRow(en)
-        nl = QCheckBox(tr("Show the Nightlord card (character selection and map)"))
-        nl.setChecked(s["show"].get("nightlord", True))
-        nl.toggled.connect(lambda v: (s["show"].__setitem__("nightlord", v), self.changed()))
-        f.addRow(nl)
-        bb = QCheckBox(tr("Show boss negations and resistances under boss health bars"))
-        bb.setChecked(s["show"].get("boss_bars", True))
-        bb.toggled.connect(lambda v: (s["show"].__setitem__("boss_bars", v), self.changed()))
-        f.addRow(bb)
+        for key, text in (("weapon", tr("Show the equipment card (weapons and items)")),
+                          ("nightlord", tr("Show the Nightlord card (character selection and map)")),
+                          ("boss_bars", tr("Show boss negations and resistances under boss health bars")),
+                          ("timer", tr("Show the circle timer"))):
+            f.addRow(self._card_toggle(key, text))
+        rs = self.save_cb = QCheckBox(tr("Also read the in-game clock from my save file (more reliable)"))
+        rs.setChecked(s["timer"].get("read_save", True))
+        rs.setToolTip(tr("Read only: the save is never changed. Without it the timer needs to see the "
+                         "\"DAY\" banner or the game's rain message."))
+        rs.setEnabled(s["show"].get("timer", True))
+        rs.toggled.connect(lambda v: (s["timer"].__setitem__("read_save", v), self.changed()))
+        f.addRow(rs)
         hk = QKeySequenceEdit(QKeySequence(s.get("hotkey_toggle", "")))
         hk.setMaximumSequenceLength(1)
         clear = QPushButton(tr("Clear"))
@@ -424,7 +441,35 @@ class SettingsWindow(QWidget):
         self.build()
 
     # ---- Layout
-    SCREENS = (("menu", "Equipment"), ("map", "Nightlord"), ("fight", "Boss"))
+    SCREENS = (("menu", "Equipment"), ("map", "Nightlord"), ("fight", "Boss"), ("timer", "Circle timer"))
+
+    CARDS = {"menu": "weapon", "map": "nightlord", "fight": "boss_bars", "timer": "timer"}  # screen -> its card
+
+    def _card_toggle(self, key, text):
+        """A checkbox for one card. Each card has one on the General page and one in the layout
+        editor: they change together."""
+        cb = QCheckBox(text)
+        cb.setChecked(self.s["show"].get(key, True))
+        self._toggles.setdefault(key, []).append(cb)
+
+        def toggled(on):
+            self.s["show"][key] = on
+            for other in self._toggles[key]:
+                other.blockSignals(True)
+                other.setChecked(on)
+                other.blockSignals(False)
+            if key == "timer":
+                self.save_cb.setEnabled(on)
+            self._fade_cards()
+            self.changed()
+        cb.toggled.connect(toggled)
+        return cb
+
+    def _fade_cards(self):
+        """A card that is switched off shows faintly in the editor."""
+        for key, it in (("weapon", self.card_item), ("nightlord", self.nl_item), ("boss_bars", self.bar_item),
+                        ("timer", self.timer_item)):
+            it.setOpacity(1.0 if self.s["show"].get(key, True) else 0.3)
 
     def _look(self):
         """Layout and look on one page: the screens with their cards on the left (each change shows
@@ -489,26 +534,30 @@ class SettingsWindow(QWidget):
         # the boss line has only two places, on top of or under the bar: it can't be dragged, only resized
         self.bar_item.setFlag(QGraphicsItem.ItemIsMovable, False)
         scene.addItem(self.bar_item)
+        self.timer_item = CardItem(self._timer_sample(), s["style"], s["show"], 0, 0,
+                                   s["timer"].get("scale", 1.0), tr("Circle timer"), "#7fb2ff")
+        self.timer_item.changed.connect(self._timer_edited)
+        scene.addItem(self.timer_item)
         self._mock_texts()
         v.addWidget(self.view, 1)
 
-        self.bar_row = QWidget()
-        br = QHBoxLayout(self.bar_row)
-        br.setContentsMargins(0, 0, 0, 0)
-        br.addWidget(QLabel(tr("Boss line")))
-        self.bar_place = self._bar_place_box()
-        br.addWidget(self.bar_place)
-        br.addWidget(label(tr("Always lined up with the bar's right end. Drag a corner to resize."), "muted"))
-        br.addStretch(1)
-        v.addWidget(self.bar_row)
-
+        # one row for every screen, so the picture keeps its size and place
         bottom = QHBoxLayout()
+        self.card_toggles = {mode: self._card_toggle(key, tr("Show this card in the game"))
+                             for mode, key in self.CARDS.items()}
+        for cb in self.card_toggles.values():
+            bottom.addWidget(cb)
+        self.bar_place = self._bar_place_box()
+        self.bar_place.setToolTip(tr("Always lined up with the bar's right end. Drag a corner to resize."))
+        bottom.addSpacing(12)
+        bottom.addWidget(self.bar_place)
         bottom.addStretch(1)
         reset = QPushButton(tr("Reset layout"))
         reset.clicked.connect(self._reset_layout)
         bottom.addWidget(reset)
         v.addLayout(bottom)
         self._layout_from_settings()
+        self._fade_cards()
         self._set_screen("menu")
         return pg
 
@@ -544,19 +593,30 @@ class SettingsWindow(QWidget):
                                                                   "fire", "lightning", "holy")}, "res": {}}
         return card.build_bar_model(st, lang, "sample")
 
+    def _timer_sample(self):
+        return card.build_timer_model(Phase("first_in", 192, 1), self.ctrl.display_language())
+
+    def _timer_edited(self):
+        r = self.timer_item.scene_rect()
+        self.s["timer"].update(right=r.right() / 1920, bottom=r.bottom() / 1080, scale=round(self.timer_item.card_scale, 3))
+        self.changed()
+
     def _set_screen(self, mode):
         self.scene.set_mode(mode)
+        self.timer_item.setVisible(mode == "timer")
         self.card_item.setVisible(mode == "menu")
         self.nl_item.setVisible(mode == "map")
         self.bar_item.setVisible(mode == "fight")
-        self.bar_row.setVisible(mode == "fight")
+        self.bar_place.setVisible(mode == "fight")
+        for m, cb in self.card_toggles.items():
+            cb.setVisible(m == mode)
         if self.screen_box.currentData() != mode:
             self.screen_box.setCurrentIndex(self.screen_box.findData(mode))
         if getattr(self, "_full", None):
             self._full.show_mode(mode)
 
     def _sample(self):
-        return card.sample_model(self.ctrl.gd, self.ctrl.display_language(), self.s["show"])
+        return card.sample_model(self.ctrl.gd, self.ctrl.display_language(), self.s["show"], self.s["style"])
 
     def _mock_texts(self):
         # the mock shows names in the game's language (what the player sees in game)
@@ -583,7 +643,7 @@ class SettingsWindow(QWidget):
     @staticmethod
     def _picture(mode):
         """The game screen shipped with the app, behind a screen in the editor."""
-        f = paths.RES / "layout" / f"{mode}.jpg"
+        f = paths.RES / "layout" / f"{'fight' if mode == 'timer' else mode}.jpg"
         pm = QPixmap(str(f)) if f.exists() else None
         return pm if pm is not None and not pm.isNull() else None
 
@@ -632,6 +692,12 @@ class SettingsWindow(QWidget):
         it.set_look(scale=bc.get("scale", 1.0))
         w = it.scene_rect().width()
         it.setPos(bc["map"]["cx"] * 1920 - w / 2, bc["map"]["y"] * 1080)
+        it.blockSignals(False)
+        t, it = s["timer"], self.timer_item
+        it.blockSignals(True)
+        it.set_look(scale=t.get("scale", 1.0))
+        r = it.scene_rect()
+        it.setPos(t["right"] * 1920 - r.width(), t["bottom"] * 1080 - r.height())
         it.blockSignals(False)
         self.bar_place.blockSignals(True)
         self.bar_place.setCurrentIndex(max(0, self.bar_place.findData(s["bar_line"].get("place", "below"))))
@@ -736,6 +802,7 @@ class SettingsWindow(QWidget):
                         ("split_text", tr("Damage split (%)")), ("status", tr("Status build-up")),
                         ("types", tr("Physical damage type")), ("crit", tr("Critical")),
                         ("skill", tr("Skill / spell damage split")), ("guard", tr("Guard negation and boost")),
+                        ("item_levels", tr("Items: Scholar's levels 2 and 3")),
                         ("title", tr("Weapon name")), ("skill_names", tr("Skill / spell names instead of labels"))]:
             cb = QCheckBox(name)
             cb.setChecked(s["show"].get(k, k not in ("title", "skill_names")))
@@ -747,7 +814,7 @@ class SettingsWindow(QWidget):
     def _style_changed(self, rebuild=False):
         self.s["style"].pop("_", None)
         self.card_item.set_look(model=self._sample(), style=self.s["style"], show=self.s["show"])
-        for it in (*self.nl_items.values(), self.bar_item):
+        for it in (*self.nl_items.values(), self.bar_item, self.timer_item):
             it.set_look(style=self.s["style"], show=self.s["show"])
         self._layout_from_settings()  # a card that grows keeps its anchor (boss line: the bar's right end)
         self.changed()
@@ -919,11 +986,32 @@ class SettingsWindow(QWidget):
         for it in self.nl_items.values():
             it.set_look(model=card.sample_boss(self.ctrl.gd, self.ctrl.display_language()))
         self.bar_item.set_look(model=self._bar_sample())
+        self.timer_item.set_look(model=self._timer_sample())
         self._place_bar_item()
 
     # ---- About
     def _about(self):
         pg = Page(APP_NAME, tr("Version") + " " + __version__)
+        f = pg.group(tr("Updates"))
+        cb = QCheckBox(tr("Look for a new version when the game starts, and once a day"))
+        cb.setChecked(self.s.get("check_updates", True))
+        cb.toggled.connect(lambda v: (self.s.__setitem__("check_updates", v), self.changed()))
+        f.addRow(cb)
+        f.addRow(label(tr("It asks GitHub for the latest version number. A new version is offered in a small "
+                          "window when the game starts, and shows as a green dot on the tray icon. Nothing is "
+                          "downloaded until you click Update."), "muted"))
+        self.up_state = label("", wrap=True)
+        self.up_bar = QProgressBar()
+        self.up_bar.setFixedWidth(200)
+        self.up_check = QPushButton(tr("Check now"))
+        self.up_check.clicked.connect(self.ctrl.updates.check)
+        self.up_go = QPushButton(tr("Update"))
+        self.up_go.setObjectName("primary")
+        self.up_go.clicked.connect(self._update_clicked)
+        self.up_page = QPushButton(tr("What's new"))
+        self.up_page.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(REPO_URL + "/releases/latest")))
+        f.addRow(self.up_state)
+        f.addRow(hrow(self.up_go, self.up_check, self.up_page, self.up_bar))
         f = pg.group(tr("About"))
         f.addRow(label(tr("An unofficial, free and open-source fan tool for ELDEN RING NIGHTREIGN. It looks "
                           "at the screen and reads your installed game files; it does not read or change the "
@@ -954,6 +1042,43 @@ class SettingsWindow(QWidget):
         f.addRow(hrow(ub))
         pg.end()
         return pg
+
+    def _update_clicked(self):
+        up = self.ctrl.updates
+        if up.state == "downloading":
+            up.cancel()
+        elif up.can_install:
+            up.install()
+        else:  # running from source, or a release without the exe
+            QDesktopServices.openUrl(QUrl(REPO_URL + "/releases/latest"))
+
+    def _refresh_update(self):
+        up = self.ctrl.updates
+        rel, busy = up.available, up.state == "downloading"
+        self.update_btn.parentWidget().setVisible(bool(rel))
+        if rel:
+            self.update_btn.setText(tr("Update to {version}...").format(version=rel.version))
+        text = {"checking": tr("Checking..."), "none": tr("You have the latest version."),
+                "failed": tr("Couldn't reach GitHub. It will try again later."),
+                "downloading": tr("Downloading... The overlay restarts by itself when it's done.")}.get(up.state, "")
+        if rel and not busy:
+            text = tr("Version {version} is out ({size} MB). Your settings are kept.").format(
+                version=rel.version, size=round(rel.size / 2 ** 20)) if rel.size else tr(
+                "Version {version} is out.").format(version=rel.version)
+            if up.error:
+                text += "<br>" + tr("The update didn't work, nothing was changed: {err}").format(err=up.error)
+        self.up_state.setText(text)
+        self.up_state.setVisible(bool(text))
+        self.up_go.setVisible(bool(rel))
+        self.up_go.setText(tr("Cancel") if busy else tr("Update"))
+        self.up_page.setVisible(bool(rel) and not busy)
+        self.up_check.setVisible(not rel)
+        self.up_check.setEnabled(up.state != "checking")
+        self.up_bar.setVisible(busy)
+
+    def _update_progress(self, done, total):
+        self.up_bar.setRange(0, total)
+        self.up_bar.setValue(done)
 
     def _uninstall(self):
         exe = sys.executable if paths.FROZEN else tr("(running from source: the program files are kept)")

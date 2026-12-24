@@ -6,10 +6,10 @@ version the player has installed (no wiki data, nothing to go stale).
 import json
 import logging
 
-from . import params, paths
+from . import effects, params, paths
 
 log = logging.getLogger(__name__)
-FORMAT = 6
+FORMAT = 9
 ELEMENTS = ("physical", "magic", "fire", "lightning", "holy")
 STATS = ("str", "dex", "int", "fai", "arc")
 PHYS_TYPES = {0: "slash", 1: "strike", 2: "pierce", 3: "standard"}
@@ -56,7 +56,19 @@ _STATUS = (("poizonAttackPower", "poison"), ("diseaseAttackPower", "rot"), ("blo
 _GROUPS = {"light": range(0, 100, 10), "light2h": range(200, 300, 10), "heavy": (100, 110), "heavy2h": (300, 310)}
 _BUFF_ATK = ("physicsAttackPower", "magicAttackPower", "fireAttackPower", "thunderAttackPower", "darkAttackPower")
 _PARAMS = ["EquipParamWeapon", "SwordArtsParam", "AtkParam_Pc", "Magic", "Bullet", "NpcParam", "NightBossMenuParam",
-           "MenuValueTableParam", "SpEffectParam", "ReinforceParamWeapon", "BehaviorParam_PC"]
+           "MenuValueTableParam", "SpEffectParam", "ReinforceParamWeapon", "BehaviorParam_PC", "EquipParamGoods"]
+
+_CORR = ("atkPhysCorrection", "atkMagCorrection", "atkFireCorrection", "atkThunCorrection", "atkDarkCorrection")
+_FLAT = ("atkPhys", "atkMag", "atkFire", "atkThun", "atkDark")
+# skills that do one thing or another depending on the button pressed next: AtkParam_Pc rows of each.
+# Night-and-Flame Stance: the blade hits, and then a magic beam (light attack) or a sweep of flame
+# (heavy attack). The beam is several hits and the tables don't say how often each one lands, so the
+# card shows no multiplier.
+SKILL_MOVES = {1019: {"light": ("R1", [300214906, 300214907, 300214908, 300214909]),
+                      "heavy": ("R2", [300214925, 300214926])}}
+# EquipParamGoods rows shown on item cards: pots, food, boluses, greases, throwables, stones, bells and
+# other tools, aromatics, crystal tears
+ITEMS = [(300, 699), (820, 999), (1100, 1290), (1400, 1759), (3000, 3699), (11000, 11099)]
 
 
 class StatsBuilder:
@@ -70,6 +82,7 @@ class StatsBuilder:
         except (OSError, ValueError):
             self.buffs = {}
         self.A = self.P["AtkParam_Pc"]
+        self.effects = effects.EffectReader(self.P, self.bullet_atks)
 
     # ---- shared pieces
     def letters(self):
@@ -157,22 +170,23 @@ class StatsBuilder:
         """Weapon-scaled motion value (max %, 0 if none), flat damage per element and
         the physical type of the flat part, over a set of AtkParam_Pc rows."""
         A = self.A
-        mv, flat, ptype, effects = 0, [0] * 5, None, []
+        mv, corr, flat, ptype, effects = 0, None, [0] * 5, None, []
         for r in rows:
             if r not in A:
                 continue
             effects += [A.get(r, f"spEffectId{i}") for i in range(5)]
-            g = A.row(r, ["atkPhysCorrection", "atkMagCorrection", "atkFireCorrection", "atkThunCorrection",
-                          "atkDarkCorrection", "atkPhys", "atkMag", "atkFire", "atkThun", "atkDark",
-                          "atkAttribute", "isAddBaseAtk"])
-            if g["isAddBaseAtk"] == 0:
-                mv = max(mv, g["atkPhysCorrection"], g["atkMagCorrection"], g["atkFireCorrection"],
-                         g["atkThunCorrection"], g["atkDarkCorrection"])
-            vals = [g["atkPhys"], g["atkMag"], g["atkFire"], g["atkThun"], g["atkDark"]]
+            g = A.row(r, [*_CORR, *_FLAT, "atkAttribute", "isAddBaseAtk"])
+            c = [g[k] for k in _CORR]
+            if g["isAddBaseAtk"] == 0 and max(c) > mv:
+                mv, corr = max(c), c
+            vals = [g[k] for k in _FLAT]
             if sum(vals) > sum(flat):
                 flat = vals
                 ptype = PHYS_TYPES.get(g["atkAttribute"]) if vals[0] else ptype
-        return {"mv": mv, "flat": flat, "ptype": ptype, "status": self.status(effects)}
+        out = {"mv": mv, "flat": flat, "ptype": ptype, "status": self.status(effects)}
+        if corr and len(set(corr)) > 1:
+            out["corr"] = corr  # scales with some of the weapon's damage types only
+        return out
 
     def bullet_atks(self, bid, seen, depth=0, effects=None):
         """AtkParam rows of a projectile and the projectiles it spawns; their SpEffects go to `effects`."""
@@ -190,25 +204,39 @@ class StatsBuilder:
         return out
 
     def buff(self, ids):
-        """Attack and status build-up a weapon buff adds: SpEffect rows lasting 5 s or more."""
-        flat, status = [0] * 5, {}
+        """Attack and status build-up a weapon buff adds: SpEffect rows lasting 5 s or more. Build-up
+        from rows that aren't on the weapon is what the hit itself does ("hit")."""
+        flat, status, hit, dur = [0] * 5, {}, {}, 0
         sp = self.sp
         for e in ids or ():
             if sp is None or e not in sp or sp.get(e, "effectEndurance") < 5:
                 continue
+            if any(sp.get(e, f) > 0 for f in _BUFF_ATK) or sp.get(e, "atkOccurrenceSpEffectId") > 0:
+                dur = max(dur, round(sp.get(e, "effectEndurance")))
             for i, f in enumerate(_BUFF_ATK):
                 flat[i] = max(flat[i], sp.get(e, f))
-            for k, v in self.status([e]).items():
-                if v >= 10:
-                    status[k] = max(status.get(k, 0), v)
-        return {"flat": flat, "status": status} if any(flat) or status else None
+            coat = sp.get(e, "wepParamChange") == 1
+            for into, rows in ((status if coat else hit, [e]),
+                               (status, [sp.get(e, "atkOccurrenceSpEffectId")] if coat else [])):
+                for k, v in self.status(rows).items():
+                    if v >= 10:
+                        into[k] = max(into.get(k, 0), v)
+        return {"flat": flat, "status": status, "dur": dur, "hit": hit} if any(flat) or status or hit else None
+
+    def add_buff(self, s, listed):
+        """Puts a skill's or spell's weapon buff and other effects into its stats."""
+        b = self.buff(listed)
+        if b:
+            for k, v in b.pop("hit").items():
+                s["status"][k] = max(s["status"].get(k, 0), v)
+        s["buff"] = b if b and (any(b["flat"]) or b["status"]) else None
 
     # ---- the tables
     def spell(self, mid):
         M = self.P["Magic"]
         if mid not in M:
             return None
-        atks, seen, effects = [], set(), []
+        atks, seen, effects, own = [], set(), [], []
         for i in range(1, 11):
             cat, ref = M.get(mid, f"refCategory{i}"), M.get(mid, f"refId{i}")
             if ref <= 0:
@@ -217,11 +245,16 @@ class StatsBuilder:
                 atks.append(ref)
             elif cat == 1:
                 atks += self.bullet_atks(ref, seen, 0, effects)
+            elif cat == 2:
+                own.append(ref)
         s = self.atk_summary(atks)
         for k, v in self.status(effects).items():
             s["status"][k] = max(s["status"].get(k, 0), v)
-        s["buff"] = self.buff(self.buffs.get("MagicName", {}).get(str(mid)))
+        listed = self.buffs.get("MagicName", {}).get(str(mid)) or []
+        self.add_buff(s, listed)
+        s["effect"] = self.effects.summary(own + effects + listed)[0]
         s.pop("mv")
+        s.pop("corr", None)
         s["kind"] = "incantation" if mid >= 6000 else "sorcery"
         s["fp"] = M.get(mid, "mp")
         return s
@@ -280,12 +313,72 @@ class StatsBuilder:
                 base += 1  # Mighty Shot: its listed row is gone, its arrow uses the next one
             rows = skill_rows.get(str(s)) or ([base] if base > 0 else [])
             sk = self.atk_summary(rows)
+            if s in SKILL_MOVES:
+                sk["moves"] = {k: dict(self.atk_summary(r), fp=max(0, S.get(s, f"useMagicPoint_{b}")))
+                               for k, (b, r) in SKILL_MOVES[s].items()}
             sk["fp"] = max(0, *(S.get(s, f"useMagicPoint_{k}") for k in ("L1", "L2", "R1", "R2")))
-            sk["buff"] = self.buff(self.buffs.get("ArtsName", {}).get(str(s)))
-            if sk["buff"] and str(s) not in skill_rows:  # a pure buff: the base row is not an attack
+            listed = self.buffs.get("ArtsName", {}).get(str(s)) or []
+            self.add_buff(sk, listed)
+            sk["effect"] = self.effects.summary(listed)[0]
+            if (sk["buff"] or sk["effect"]) and str(s) not in skill_rows:  # a pure buff: the base row is not an attack
                 sk.update(mv=0, flat=[0] * 5)
             skills[str(s)] = sk
         return skills
+
+    def item_level(self, bullet, ref, before=None):
+        """What an item does at one level: its strongest hit, build-up and effects. `before` is the
+        level below: a new hit this level adds next to the same main one goes to "extra"."""
+        found = []
+        atks = self.bullet_atks(ref, set(), 0, found) if bullet else []
+        out = self.atk_summary(atks)
+        out.pop("corr", None)
+        ids = found + [self.A.get(a, f"spEffectId{i}") for a in atks if a in self.A for i in range(5)]
+        if not bullet:
+            ids = [ref]
+        out["effect"], more = self.effects.summary(ids, stack=True)
+        buff = [e for e in ids if e in self.sp]
+        out["buff"] = self.buff([e for e in buff if any(self.sp.get(e, f) > 0 for f in _BUFF_ATK)])
+        on_hit = [e for e in buff if self.sp.get(e, "atkOccurrenceSpEffectId") > 0]
+        coats = self.status([self.sp.get(e, "atkOccurrenceSpEffectId") for e in on_hit])
+        if coats:  # greases: build-up added to each hit
+            out["buff"] = {"flat": [0] * 5, "status": coats,
+                           "dur": round(max(self.sp.get(e, "effectEndurance") for e in on_hit))}
+        for k, v in self.status(ids).items():
+            out["status"][k] = max(out["status"].get(k, 0), v)
+        if sum(out["flat"]) > 5:
+            for ef in out["effect"]:
+                if ef[0] == "neg" and max(ef[1]) < 0:
+                    ef[0] = "foe_neg"  # darts: whoever is hit takes more damage
+        if not (out["effect"] or out["buff"] or any(out["status"].values()) or sum(out["flat"]) > 5):
+            dur = round(max([self.sp.get(e, "effectEndurance") for e in self.effects.chain(ids)[0]] or [0]))
+            out["dur"] = dur if dur >= 5 else 0
+        out["hits"] = {tuple(self.A.get(a, f) for f in _FLAT) for a in atks + more if a in self.A}
+        if before:
+            main, new = before["flat"], [h for h in out["hits"] if h not in before["hits"] and sum(h) > 5]
+            if tuple(main) in out["hits"] or not atks:
+                out["flat"], out["ptype"] = main, before["ptype"]
+                if new:
+                    out["extra"] = list(max(new, key=sum))
+        return out
+
+    def items(self):
+        """{goods id: {"fp", "levels": [as found, Scholar's level 2, level 3]}}"""
+        G, out = self.P.get("EquipParamGoods"), {}
+        if G is None:
+            return out
+        for r in G.ids():
+            if not any(a <= r <= b for a, b in ITEMS):
+                continue
+            g = G.row(r, ["refId_default", "refCategory", "consumeMP", "level2RefId", "level3RefId"])
+            levels = []
+            for ref in (g["refId_default"], g["level2RefId"], g["level3RefId"]):
+                if ref > 0:
+                    levels.append(self.item_level(g["refCategory"] == 1, ref, levels[-1] if levels else None))
+            for lv in levels:
+                del lv["hits"]
+            if levels:
+                out[str(r)] = {"fp": max(0, g["consumeMP"]), "levels": levels}
+        return out
 
     def npc_part(self, name_id, row, tag):
         N = self.P["NpcParam"]
@@ -340,6 +433,7 @@ class StatsBuilder:
                 if sp:
                     spells[str(m)] = sp
         return {"format": FORMAT, "letters": self.letters(), "weapons": weapons, "skills": skills, "spells": spells,
+                "items": self.items(),
                 "bosses": self.bosses(), "boss_icons": self.boss_icons(), "npcs": self.npcs()}
 
 

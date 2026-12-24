@@ -19,6 +19,8 @@ def _args(argv=None):
     ap.add_argument("--page", help="(testing) settings page to open")
     ap.add_argument("--screenshot", help="(testing) save the settings window to this PNG and quit")
     ap.add_argument("--test-uninstall", action="store_true", help=argparse.SUPPRESS)  # (testing) with --profile only
+    ap.add_argument("--updated", help=argparse.SUPPRESS)  # set by an update: the old app's process ids
+    ap.add_argument("--test-update", help=argparse.SUPPRESS)  # (testing) with --profile only: swap in this exe
     ap.add_argument("--debug", action="store_true")
     return ap.parse_args(argv)
 
@@ -92,6 +94,9 @@ def main(argv=None):
     from . import paths
     if a.profile:
         paths.set_profile(a.profile)
+    if a.updated:
+        from . import updates
+        updates.finish(a.updated)
     _logging(a.debug)
     log = logging.getLogger("nro")
 
@@ -157,6 +162,10 @@ def main(argv=None):
         QTimer.singleShot(1500, shot)
     if a.test_uninstall and a.profile:  # never on the real data folder; the start-with-Windows entry is kept
         QTimer.singleShot(3000, lambda: ctrl.uninstall(keep_autostart=True))
+    if a.test_update and a.profile:
+        from pathlib import Path
+        from . import updates
+        QTimer.singleShot(3000, lambda: (updates.swap(Path(a.test_update), Path(sys.executable)), ctrl.restart_updated()))
     if a.seconds:
         QTimer.singleShot(int(a.seconds * 1000), ctrl.quit)
     rc = app.exec()

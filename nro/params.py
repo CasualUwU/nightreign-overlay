@@ -22,7 +22,9 @@ def compile_paramdef(xml_text):
     """Paramdef XML -> list of [name, type, byte offset, bit offset or -1, bits]."""
     import re
     fields, off, bit_unit, bit_pos, bit_type = [], 0, 0, 0, None
-    for m in re.finditer(r'<Field Def="([^"]+)"', xml_text):
+    for m in re.finditer(r'<Field Def="([^"]+)"([^>]*)', xml_text):
+        if "RemovedVersion" in m.group(2):
+            continue  # no longer in the game's file
         d = m.group(1).split("=")[0].strip()
         typ, rest = d.split(" ", 1)
         rest = rest.strip()

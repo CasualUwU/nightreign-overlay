@@ -61,6 +61,13 @@ class BossBars:
         fx, fy, fx2, fy2 = self.BAND
         return (x + round(fx * w), y + round(fy * h), x + round(fx2 * w), y + round(fy2 * h))
 
+    def name_boxes(self, content):
+        """Where each bar's name is written, just above it."""
+        x, y, w, h = content[0], content[1], content[2] - content[0], content[3] - content[1]
+        tops = [y + (self.TOP0 - k * self.STEP) * h for k in range(self.SLOTS)]
+        return [(round(x + self.LEFT * w), round(t - 40 / 1080 * h), round(x + (self.LEFT + 0.32) * w), round(t))
+                for t in tops]
+
     # ---- the bars themselves ----------------------------------------------------
 
     def bars(self, img, band_box, content):

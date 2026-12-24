@@ -81,8 +81,11 @@ Requirements: Windows 10 (2004 or later) or 11, 64-bit; the game installed throu
 - It **only looks at the screen**, like streaming or recording software. It never reads or
   changes the game's memory, injects nothing into the game, and doesn't touch online play.
 - It reads your game's files from disk (read-only) to get names and numbers.
-- It works **fully offline**: no account, no telemetry, nothing uploaded. It only goes online if
-  you click a link yourself or choose to download an extra language reader (Game data page).
+- The circle timer also reads the in-game clock from your save file (read-only, never changed; you
+  can turn that off on the General page).
+- It works **offline**: no account, no telemetry, nothing uploaded. It only goes online to ask
+  GitHub for the latest version number when the game starts and once a day (you can turn that off in Settings > About), and
+  when you click a link, an update or an extra language reader yourself.
 - Everything it keeps (settings, data read from the game, logs of the last 3 runs, at most 1 MB
   each) is in `%LOCALAPPDATA%\NightreignOverlay`. Delete that folder to reset everything.
 - It's light: with the game closed it only looks for the game window every few seconds (about
@@ -101,7 +104,7 @@ registry entries besides start-with-Windows, no services.
 | Page | What's there |
 |---|---|
 | General | Card and app language, show the overlay / Nightlord card / boss lines, show-hide hotkey, start with Windows |
-| Layout and look | Three screens (equipment, Nightlord, boss) shown with real game pictures and their card on them: drag a card where you want it, drag a corner to resize; the boss line goes on top of or under the health bar. **Edit in full screen** shows it all at real size. On the right: themes, colours, opacity, fonts, which lines to show; every change shows at once |
+| Layout and look | Four screens (equipment, Nightlord, boss, circle timer) shown with real game pictures and their card on them. Each card can be switched off; drag a card where you want it, drag a corner to resize; the boss line goes on top of or under the health bar. **Edit in full screen** shows it all at real size. On the right: themes, colours, opacity, fonts, which lines to show; every change shows at once |
 | Game data | Game folder; read the game's data again (done automatically after updates) |
 | About | Version, credits, accuracy note, open the settings and log folders, **uninstall** |
 
@@ -201,6 +204,12 @@ nro/                  the app
   gamefiles.py        reads names and icons from the game's archives (read-only)
   params.py           reads the game's parameter tables (regulation.bin)
   stats.py            weapon / skill / spell / Nightlord numbers from those tables
+  effects.py          what buffs, heals and items do, and for how long
+  timer.py            the circle timer's clock
+  stormsigns.py       the DAY banner and the rain messages on screen
+  savefile.py         the in-game clock in the save file (read-only)
+  updates.py          update check, download and swap
+  update_popup.py     the window that offers a new version when the game starts
   card.py             card contents and renderer
   overlay_window.py   click-through windows, global hotkey
   settings_ui.py      settings window
