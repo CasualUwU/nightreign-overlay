@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.3
+
+- Fixed: the circle timer could be off by up to about 15 seconds for a while when the game showed its rain
+  message late.
+- Fixed: the circle timer could start by itself after a run had ended.
+- Fixed: the DAY banner was never recognised in the Chinese game, so the circle timer could start minutes
+  late when the game didn't save.
+- Fixed: scenery read as Japanese letters could show a weapon card for a moment.
+- Fixed: after a staff or seal with Triple Rings of Light, the card kept its spells for every other pair on the
+  same staff or seal; and a spell differing by one character could keep the last one's line.
+- Fixed: on the status page (also a teammate's), in shops and in the reward picker, only the first of a
+  staff's or seal's two spells was read.
+- Fixed: some skills showed "no damage" or too little, such as Familial Rancor, Angel's Wings, Magic Dagger,
+  Taker's Flames and Starcaller Cry.
+
 ## 1.0.2
 
 - **Item card**: pots, throwables, stones, bells, greases, aromatics, food, boluses and crystal tears show

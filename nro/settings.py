@@ -19,23 +19,24 @@ DEFAULT_BOXES = {
     "skill": [680 / 1920, 414 / 1080, 512 / 1920, 132 / 1080],
 }
 # The shop's item popup (measured in game and on screenshots): name at y ~279-305 from
-# x=765; skill row at y~405. Read only when the popup's frame is seen (screens.py). The box ends before
+# x=765; skill row at y~405, a seal's or staff's second
+# spell 66 px below it (in every popup). Read only when the popup's frame is seen (screens.py). The box ends before
 # the red "Min. Level" note some shops show on the right.
 SHOP_BOXES = {
     "weapon": [758 / 1920, 268 / 1080, 322 / 1920, 43 / 1080],
-    "skill": [705 / 1920, 394 / 1080, 420 / 1920, 72 / 1080],
+    "skill": [705 / 1920, 394 / 1080, 420 / 1920, 124 / 1080],
 }
 # The reward picker ("Dormant Power": pick one of three weapons) shows the same popup moved
 # 159 px right and 19 px down (measured on screenshots): name from x=924 at y~300-322.
 REWARD_BOXES = {
     "weapon": [917 / 1920, 289 / 1080, 323 / 1920, 41 / 1080],
-    "skill": [864 / 1920, 412 / 1080, 436 / 1920, 62 / 1080],
+    "skill": [864 / 1920, 412 / 1080, 436 / 1920, 125 / 1080],
 }
 # The status page (a tab of the menu, also for teammates) shows a weapon popup with its icon frame at
 # x 492: name at x~620, y 356-393 (the page's own stats show through on its right), skill at x~577, y~506.
 STATUS_BOXES = {
     "weapon": [612 / 1920, 350 / 1080, 300 / 1920, 48 / 1080],
-    "skill": [566 / 1920, 484 / 1080, 330 / 1920, 50 / 1080],
+    "skill": [566 / 1920, 484 / 1080, 330 / 1920, 122 / 1080],
 }
 
 THEMES = {

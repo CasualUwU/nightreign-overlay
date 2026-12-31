@@ -12,6 +12,8 @@ import re
 import sys
 from pathlib import Path
 
+# rows without a community name: Magic Dagger, on Duchess' Dagger (attack variation 117 -> 300117900...)
+UNNAMED = {"1056": [300117900, 300117905]}
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -39,6 +41,7 @@ def main(rownames, en_json):
             out[sid] = sorted(rows)
         else:
             missing.append(name)
+    out.update(UNNAMED)
     dst = ROOT / "nro" / "resources" / "skill_rows.json"
     dst.write_text(json.dumps(out, separators=(",", ":")), encoding="utf8")
     print(f"{len(out)} skills mapped, {len(missing)} without rows: {missing}")

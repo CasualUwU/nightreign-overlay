@@ -1,12 +1,12 @@
 """When the Night's Tide closes in: the state behind the circle timer.
 
-Days 1 and 2 run on the same clock. The start of the day is worked out from whatever has been seen,
-each with its own margin of error:
-  * the "DAY I" / "DAY II" banner (about 2 s);
-  * the messages when a circle starts to close (about 2 s);
-  * the in-game clock in a save file (a few seconds early in the day, up to half a minute late in it).
-A new sighting replaces the current one when it is more exact, or when the two can't both be true.
-So the timer keeps going when a banner or message is missed, and the next save puts it right.
+Days 1 and 2 run on the same clock. The start of the day is worked out from whatever has been seen:
+  * the "DAY I" / "DAY II" banner;
+  * the messages when a circle starts to close;
+  * the in-game clock in a save file (within 0.3 s nearly always, measured over 13 days of play).
+All of them can be late but not early: the game holds a message back while it shows others (8 s and
+more), and a save can be written seconds after its clock was taken. So the earliest start wins.
+The timer keeps going when a banner or message is missed, and the next save puts it right.
 """
 import logging
 import threading
@@ -30,7 +30,10 @@ class StormClock:
     MORNING, RATE = 6.5 * 3600, 72.86  # the day starts at 06:30; in-game seconds per real second
     HOLD = "m10_00"  # the Roundtable Hold
     FRESH = 60  # an older save says nothing about now
-    BANNER_DELAY, MESSAGE_DELAY = 2.0, 0.4  # how long ago the day / the closing began when these are read
+    LATE = 30  # no sighting is later than this: a bigger gap means the current start is wrong
+    BANNER_DELAY = {1: 2.0, 2: 5.2, 3: 2.0}  # how long ago the day began when its banner is read (day 2's
+    # comes later: 5-6 s, measured over 9 days of play)
+    MESSAGE_DELAY = 0.4  # how long ago the closing began when its message is read
 
     def __init__(self):
         self._lock = threading.Lock()  # sightings come from the scan's threads, phase() from the window's
@@ -42,7 +45,7 @@ class StormClock:
             self._save = None
 
     def _stop(self, day=0):
-        self.day, self.start, self.error = day, None, 0.0
+        self.day, self.start = day, None
 
     def stop(self, why):
         """No expedition any more (character selection, back in the Hold, the last day)."""
@@ -51,36 +54,39 @@ class StormClock:
                 log.info("circle timer: off (%s)", why)
             self._stop()
 
-    def _sight(self, start, error, what):
-        if self.start is not None:
-            off = start - self.start
-            if error >= self.error and abs(off) <= error + self.error:
-                return
-            log.info("circle timer: %s moves the day's start by %+.1f s", what, off)
-        else:
+    def _sight(self, start, what):
+        if self.start is None:
             log.info("circle timer: on, from %s", what)
-        self.start, self.error = start, error
+        else:
+            off = start - self.start
+            if 0 <= off <= self.LATE:
+                return
+            if abs(off) >= 0.5:
+                log.info("circle timer: %s moves the day's start by %+.1f s", what, off)
+        self.start = start
 
-    def _new_day(self, day, start, error, what):
+    def _new_day(self, day, start, what):
         self._stop(day)
         if day != 3:
-            self._sight(start, error, what)
+            self._sight(start, what)
 
     def banner(self, day, now):
         with self._lock:
-            start = now - self.BANNER_DELAY
+            start = now - self.BANNER_DELAY[day]
             if self.start is not None and day == self.day and now - self.start < 60:
                 return  # the same banner again
-            self._new_day(day, start, 2.0, f"the DAY {'I' * day} banner")
+            self._new_day(day, start, f"the DAY {'I' * day} banner")
 
     def message(self, second, now):
         with self._lock:
-            self._sight(now - self.MESSAGE_DELAY - (SECOND if second else FIRST), 2.0,
+            self._sight(now - self.MESSAGE_DELAY - (SECOND if second else FIRST),
                         "the second circle's message" if second else "the first circle's message")
 
     def save(self, c, now):
         """A save file's clock (nro.savefile.SaveClock)."""
         with self._lock:
+            if c.seconds == self.MORNING and not c.area:
+                return  # written while loading back to the Hold after a run: not a new day
             before, self._save = self._save, c
             age = now - c.saved_at
             if not 0 <= age <= self.FRESH:
@@ -94,12 +100,12 @@ class StormClock:
             if c.seconds < self.MORNING:
                 return
             into = (c.seconds - self.MORNING) / self.RATE + age
-            start, error = now - into, 3.0 + 0.03 * into
+            start = now - into
             new_morning = before is not None and before.seconds - c.seconds > 8 * 3600
             if new_morning and (self.start is None or start - self.start > SECOND):
-                self._new_day(2 if self.day == 1 else 0, start, error, "a save file (new day)")
+                self._new_day(2 if self.day == 1 else 0, start, "a save file (new day)")
             elif self.day != 3 and into < SECOND_END:
-                self._sight(start, error, "a save file")
+                self._sight(start, "a save file")
 
     def phase(self, now):
         """The current Phase, or None: no expedition, or the night's boss is here."""
@@ -117,5 +123,5 @@ class StormClock:
         with self._lock:
             if self.start is None:
                 return self.day != 3, self.day != 3
-            into, room = now - self.start, 15 + self.error
+            into, room = now - self.start, 20
             return abs(into - FIRST) < room, abs(into - SECOND) < room

@@ -11,10 +11,14 @@ _UNSPACED = r"぀-ヿ㐀-鿿豈-﫿฀-๿"
 _UNSPACED_GAP = re.compile(rf"(?<=[{_UNSPACED}]) | (?=[{_UNSPACED}])")
 
 
+# characters the reader often returns in their simplified form in traditional Chinese text
+_VARIANTS = str.maketrans("击砾癫军虫唤", "擊礫癲軍蟲喚")
+
+
 def key(s):
     """Language-neutral match key: NFKC, case-folded, letters/digits/marks of any
     script, single spaces; spaces next to CJK/Thai characters dropped (OCR adds them)."""
-    s = unicodedata.normalize("NFKC", s or "").casefold()
+    s = unicodedata.normalize("NFKC", s or "").casefold().translate(_VARIANTS)
     s = "".join(c if unicodedata.category(c)[0] in "LNM" else ("" if unicodedata.category(c)[0] == "C" else " ")
                 for c in s)
     return _UNSPACED_GAP.sub("", " ".join(s.split()))

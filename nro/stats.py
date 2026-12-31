@@ -9,7 +9,7 @@ import logging
 from . import effects, params, paths
 
 log = logging.getLogger(__name__)
-FORMAT = 9
+FORMAT = 10
 ELEMENTS = ("physical", "magic", "fire", "lightning", "holy")
 STATS = ("str", "dex", "int", "fai", "arc")
 PHYS_TYPES = {0: "slash", 1: "strike", 2: "pierce", 3: "standard"}
@@ -167,26 +167,28 @@ class StatsBuilder:
         return out
 
     def atk_summary(self, rows):
-        """Weapon-scaled motion value (max %, 0 if none), flat damage per element and
-        the physical type of the flat part, over a set of AtkParam_Pc rows."""
+        """What a set of AtkParam_Pc rows does: the strongest hit in % of each of the weapon's damage
+        types ("corr" when they differ, "mv" the highest), flat damage per element and its physical type."""
         A = self.A
-        mv, corr, flat, ptype, effects = 0, None, [0] * 5, None, []
+        corr, flat, ptype, effects = [0] * 5, [0] * 5, None, []
         for r in rows:
             if r not in A:
                 continue
             effects += [A.get(r, f"spEffectId{i}") for i in range(5)]
-            g = A.row(r, [*_CORR, *_FLAT, "atkAttribute", "isAddBaseAtk"])
-            c = [g[k] for k in _CORR]
-            if g["isAddBaseAtk"] == 0 and max(c) > mv:
-                mv, corr = max(c), c
+            g = A.row(r, [*_CORR, *_FLAT, "atkAttribute"])
+            corr = [max(c, g[k]) for c, k in zip(corr, _CORR)]
             vals = [g[k] for k in _FLAT]
             if sum(vals) > sum(flat):
                 flat = vals
                 ptype = PHYS_TYPES.get(g["atkAttribute"]) if vals[0] else ptype
-        out = {"mv": mv, "flat": flat, "ptype": ptype, "status": self.status(effects)}
-        if corr and len(set(corr)) > 1:
+        out = {"mv": max(corr), "flat": flat, "ptype": ptype, "status": self.status(effects)}
+        if len(set(corr)) > 1:
             out["corr"] = corr  # scales with some of the weapon's damage types only
         return out
+
+    def status_rate(self, rows):
+        """% of the weapon's own status build-up a skill's hits apply."""
+        return max([self.A.get(r, "statusAilmentAtkPowerCorrectRate") for r in rows if r in self.A] or [0])
 
     def bullet_atks(self, bid, seen, depth=0, effects=None):
         """AtkParam rows of a projectile and the projectiles it spawns; their SpEffects go to `effects`."""
@@ -313,6 +315,7 @@ class StatsBuilder:
                 base += 1  # Mighty Shot: its listed row is gone, its arrow uses the next one
             rows = skill_rows.get(str(s)) or ([base] if base > 0 else [])
             sk = self.atk_summary(rows)
+            sk["srate"] = self.status_rate(rows)
             if s in SKILL_MOVES:
                 sk["moves"] = {k: dict(self.atk_summary(r), fp=max(0, S.get(s, f"useMagicPoint_{b}")))
                                for k, (b, r) in SKILL_MOVES[s].items()}
@@ -321,7 +324,7 @@ class StatsBuilder:
             self.add_buff(sk, listed)
             sk["effect"] = self.effects.summary(listed)[0]
             if (sk["buff"] or sk["effect"]) and str(s) not in skill_rows:  # a pure buff: the base row is not an attack
-                sk.update(mv=0, flat=[0] * 5)
+                sk.update(mv=0, flat=[0] * 5, srate=0)
             skills[str(s)] = sk
         return skills
 

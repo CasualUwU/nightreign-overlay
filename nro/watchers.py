@@ -15,9 +15,10 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+import cv2
 import numpy as np
 
-from . import capture, settings, stormsigns
+from . import capture, ocr, settings, stormsigns
 
 log = logging.getLogger(__name__)
 
@@ -69,12 +70,20 @@ class WeaponReader:
         a = capture.grab(box)
         thumb = a[::4, ::4].mean(axis=2).astype(np.int16)
         prev = self._cache.get(idx)
-        if prev is not None and prev[0].shape == thumb.shape and np.abs(prev[0] - thumb).mean() < 1.5:
+        if prev is not None and self._same_picture(prev[0], thumb):
             return prev[1], a
-        lines = self.sc.engine.read(a, lang, icon=icon)
+        lines = [dict(l, text=ocr.clean(l["text"], lang)) for l in self.sc.engine.read(a, lang, icon=icon)]
         self.sc.stats["ocr"] += 1
         self._cache[idx] = (thumb, lines)
         return lines, a
+
+    @staticmethod
+    def _same_picture(t1, t2):
+        """Little changed overall, and no spot the size of a character did (龍冰 -> 龍爪 is one character)."""
+        if t1.shape != t2.shape:
+            return False
+        d = np.abs(t1 - t2).astype(np.float32)
+        return d.mean() < 1.5 and cv2.blur(d, (6, 6)).max() < 12
 
     def _text_mask(self, a):
         return a[::2, ::2].max(axis=2) >= self.sc.s["text_brightness"]
@@ -138,8 +147,13 @@ class WeaponReader:
             if box[2] - box[0] >= 6 and box[3] - box[1] >= 6:
                 lines, _ = self._read_box((place, "skill"), box, lang, icon=True)
                 at = {}  # (fmg, id) -> height of the line it was read on
+                named = set()  # rows whose name is known: a row's second read (without its icon) can be
+                # just the end of the name, and a name of its own (化三光環 -> 光環)
                 for line in lines:
-                    for h in self.sc.skills.find_all(line["text"]):
+                    hits = () if line["y"] in named else self.sc.skills.find_all(line["text"])
+                    if hits:
+                        named.add(line["y"])
+                    for h in hits:
                         # a seal or staff can hold the same spell twice: one line each
                         if h not in at or h[0] == "MagicName" and abs(line["y"] - at[h]) > line["h"]:
                             skills.append(h)

@@ -9,6 +9,7 @@ itself never downloads anything.
 read(bgr_array, lang, full=False) -> list of {'text','x','y','w','h'}
 """
 import logging
+import re
 import shutil
 import threading
 
@@ -34,6 +35,11 @@ _LATIN = _CH  # PP-OCRv6 reads the Latin-script game languages (360 test names: 
 def _model_file(lt, ver, mt):
     """The file name RapidOCR gives a recogniser model (the last part of its download address)."""
     return "PP-OCRv6_rec_small.onnx" if ver == "PP-OCRv6" else f"{lt}_{ver}_rec_{mt}.onnx"
+
+
+def clean(text, lang):
+    """Kana in a read of a non-Japanese game is the reader's noise (it knows several scripts)."""
+    return text if (lang or "").startswith("ja") else re.sub(r"[\u3040-\u30ff\uff66-\uff9f]+", "", text)
 
 
 class OcrError(RuntimeError):

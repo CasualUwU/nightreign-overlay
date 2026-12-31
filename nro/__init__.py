@@ -1,5 +1,5 @@
 """Nightreign Overlay: unofficial helper overlay for ELDEN RING NIGHTREIGN."""
 APP_NAME = "Nightreign Overlay"
 APP_ID = "NightreignOverlay"
-__version__ = "1.0.2"
+__version__ = "1.0.3"
 REPO_URL = "https://github.com/CasualUwU/nightreign-overlay"

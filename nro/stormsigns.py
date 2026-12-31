@@ -1,7 +1,7 @@
 """On-screen signs of the Night's Tide for the circle timer (nro.timer):
 
-  * the "DAY I / II / III" banner in the middle of the screen: the same art in every game language,
-    so its shape is compared with templates (made from 1080p recordings), no text reading;
+  * the "DAY I / II / III" banner in the middle of the screen: its shape is compared with templates
+    (made from 1080p recordings), no text reading. The Chinese game draws it in a font of its own;
   * the message at the right when a circle starts to close: it sits between two thin blue lines,
     at one height for one line of text and a little further apart for two. Only when both lines
     are there is the text read and compared with the game's own two messages.
@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 class BannerFinder:
     BOX = (715, 500, 1205, 676)  # 1080p box of the banner: always centred, so the days differ in where "DAY" is
     SIZES = (0.98, 1.01, 1.04, 1.07, 1.1, 1.14, 1.18, 1.21)  # it grows while it shows; larger in some versions
+    SIZES_ZH = (0.98, 1.0, 1.02)  # the Chinese one hardly grows
     MIN, LEAD = 0.48, 0.04  # real banners score 0.5-0.95, 552 other screens at most 0.25; lead over the other days
     SHIFT = 3  # sideways play, in compared pixels
     PART = 0.5  # compared at half size: plenty for letters 65 px tall
@@ -31,10 +32,11 @@ class BannerFinder:
         import cv2
         self._templates = []
         for day in (1, 2, 3):
-            t = cv2.imread(str(paths.RES / "storm" / f"day{day}.png"), cv2.IMREAD_GRAYSCALE)
-            for k in self.SIZES:
-                self._templates.append((day, cv2.resize(t, None, fx=k * self.PART, fy=k * self.PART,
-                                                        interpolation=cv2.INTER_AREA).astype(np.float32)))
+            for name, sizes in ((f"day{day}.png", self.SIZES), (f"day{day}_zh.png", self.SIZES_ZH)):
+                t = cv2.imread(str(paths.RES / "storm" / name), cv2.IMREAD_GRAYSCALE)
+                for k in sizes:
+                    self._templates.append((day, cv2.resize(t, None, fx=k * self.PART, fy=k * self.PART,
+                                                            interpolation=cv2.INTER_AREA).astype(np.float32)))
 
     def find(self, img):
         """(day, score) of the banner in `img` (the BOX picture, BGR), else (0, best score)."""

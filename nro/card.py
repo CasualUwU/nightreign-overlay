@@ -85,9 +85,13 @@ def _skill_items(w, sk, L):
     """A skill's hit: damage split, strongest hit as a multiple of the weapon's attack, status."""
     items = []
     if sk["mv"] or sum(sk["flat"]):
-        items = _attack_items(w, sk.get("corr") or [sk["mv"]] * 5, sk["flat"], L)
-        if sk["mv"]:
-            items.append((None, f"×{sk['mv'] / 100:.2f}", "muted"))
+        corr = sk.get("corr") or [sk["mv"]] * 5
+        items = _attack_items(w, corr, sk["flat"], L)
+        mv = max([c for c, a in zip(corr, w["attack"]) if a] or [0])  # (of the types this weapon has)
+        if mv:
+            items.append((None, f"×{mv / 100:.2f}", "muted"))
+    elif sk["srate"]:  # no damage of its own, only the weapon's status build-up (Fires of Slumber)
+        return _status_items({k: round(v * sk["srate"] / 100) for k, v in (w.get("status") or {}).items()}, L)
     return items + _status_items(sk.get("status") or {}, L)
 
 

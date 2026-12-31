@@ -410,8 +410,9 @@ class Controller(QObject):
         if v.skills:
             sk = next((i for f, i in v.skills if f == "ArtsName"), None)
             sp = [i for f, i in v.skills if f == "MagicName"]
-            self._sticky = (w, sk if sk is not None else self._sticky[1],
-                            sp if len(sp) >= len(self._sticky[2] or ()) else self._sticky[2])
+            held = self._sticky[2] or []
+            missed = len(sp) < len(held) and set(sp) <= set(held)  # one of the same spells wasn't read this time
+            self._sticky = (w, sk if sk is not None else self._sticky[1], held if missed else sp)
         skill_id = self._sticky[1]  # the skill on screen: a weapon can come with another one than its usual
         spells = self._sticky[2] if w.get("catalyst") else None
         key = (id(w), skill_id, tuple(spells or ()), self.content, v.place)

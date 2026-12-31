@@ -30,7 +30,7 @@ NIGHTLORD_IDS = range(131050, 131070)  # CL_MenuText: expedition + Nightlord nam
 STORM_IDS = (423100, 423120)  # CL_MenuText: the messages when the first / second circle starts to close
 FMGS = ("WeaponName", "ArtsName", "NpcName", "GoodsName", "ProtectorName",
         "AccessoryName", "MagicName", "AntiqueName")
-FORMAT = 13  # bump when the extracted file layout changes (6: Guard Boost, 7: status upgrade shift, 8: Mighty Shot, 9-10: move types, 11-13: items and effects)
+FORMAT = 14  # bump when the extracted file layout changes (6: Guard Boost, 7: status upgrade shift, 8: Mighty Shot, 9-10: move types, 11-13: items and effects, 14: skill hits)
 
 
 # ------------------------------------------------------------------ finding the game

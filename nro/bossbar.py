@@ -17,7 +17,7 @@ import re
 
 import numpy as np
 
-from . import data
+from . import data, ocr
 
 log = logging.getLogger(__name__)
 
@@ -178,11 +178,6 @@ class BossBars:
         return hit if scored[0][0] - rival >= margin else None
 
     @staticmethod
-    def clean(text, lang):
-        """Kana in a read of a non-Japanese game is the reader's noise (it knows several scripts)."""
-        return text if (lang or "").startswith("ja") else re.sub(r"[\u3040-\u30ff\uff66-\uff9f]+", "", text)
-
-    @staticmethod
     def _whiten(a):
         """Names are drawn in near-white; keep only what is whiter than the world around them
         (the darkest channel is high only for white / grey), as white text on black."""
@@ -201,7 +196,7 @@ class BossBars:
         pad = max(8, round(16 * s))  # text right at a crop's edge is often missed
         crop = np.pad(img[y1:y2, x1:x2], ((pad, pad), (pad, pad), (0, 0)), mode="edge")
         for l in engine.read(np.ascontiguousarray(crop), lang, full=True):
-            l = dict(l, text=self.clean(l["text"], lang))
+            l = dict(l, text=ocr.clean(l["text"], lang))
             hit = self.match(l["text"])
             seen.append(l["text"])
             if hit and (best is None or l["y"] + l["h"] > best[0]):
@@ -213,7 +208,7 @@ class BossBars:
             sx1, sx2 = max(0, x0 - round(4 * s)), min(img.shape[1], x0 + round(0.32 * cw))
             strip = np.pad(img[sy1:sy2, sx1:sx2], ((pad // 2, pad // 2), (pad, pad), (0, 0)), mode="edge")
             for a in (strip, self._whiten(strip)):
-                txt = self.clean(engine.rec(a, lang), lang)
+                txt = ocr.clean(engine.rec(a, lang), lang)
                 hit = self.strict(txt)
                 if hit:
                     return hit[1], txt
